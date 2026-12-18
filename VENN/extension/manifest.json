@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "VENN",
+  "version": "0.3.4",
+  "minimum_chrome_version": "145",
+  "description": "한 번의 전송으로 ChatGPT, Gemini, Claude에 같은 질문과 파일을 보내고 답변을 나란히 봅니다.",
+  "action": {
+    "default_title": "VENN",
+    "default_icon": {
+      "16": "assets/icon16.png",
+      "32": "assets/icon32.png",
+      "48": "assets/icon48.png",
+      "128": "assets/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "assets/icon16.png",
+    "32": "assets/icon32.png",
+    "48": "assets/icon48.png",
+    "128": "assets/icon128.png"
+  },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["declarativeNetRequestWithHostAccess"],
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "https://gemini.google.com/*",
+    "https://claude.ai/*"
+  ],
+  "content_scripts": [{
+    "matches": ["https://claude.ai/*"],
+    "js": ["claude-banner.js"],
+    "run_at": "document_start",
+    "all_frames": true
+  }, {
+    "matches": [
+      "https://chatgpt.com/*",
+      "https://gemini.google.com/*",
+      "https://claude.ai/*"
+    ],
+    "js": ["vendor/chatgpt-composer.js", "vendor/attachments.js", "compare/turn.js", "bridge.js"],
+    "run_at": "document_end",
+    "all_frames": true
+  }],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; connect-src 'self' http://127.0.0.1:43117; frame-src https://chatgpt.com https://gemini.google.com https://claude.ai; base-uri 'none'; form-action 'none'"
+  }
+}

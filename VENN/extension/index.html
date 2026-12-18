@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>VENN</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/icon32.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="compare/drawer.css">
+  <script src="vendor/attachments.js" defer></script>
+  <script src="ui.js" defer></script>
+  <script src="compare/turn.js" defer></script>
+  <script src="panels.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="compare/cases.js" defer></script>
+  <script src="compare/privacy.js" defer></script>
+  <script src="compare/analysis.js" defer></script>
+  <script src="compare/drawer.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <h1 class="brand" aria-label="VENN">
+      <svg viewBox="136 224 1346 540" aria-hidden="true">
+        <defs>
+          <clipPath id="venn-symbol">
+            <path clip-rule="evenodd" d="M257 417 C244 317 323 229 430 229 C534 229 611 317 599 417 C663 440 708 505 708 580 C708 679 631 758 535 758 C492 758 456 744 427 720 C396 745 357 758 318 758 C220 758 141 678 141 582 C141 506 189 442 257 417Z M430 405 Q419 490 350 540 Q430 505 510 540 Q443 492 430 405Z"/>
+          </clipPath>
+          <clipPath id="venn-type"><path d="M700 392H1480V596H778Z"/></clipPath>
+        </defs>
+        <image href="assets/venn.png" width="1619" height="971" clip-path="url(#venn-symbol)"/>
+        <image class="wordmark" href="assets/venn.png" width="1619" height="971" clip-path="url(#venn-type)"/>
+      </svg>
+    </h1>
+    <button id="preview" hidden title="미리보기 안내">미리보기</button>
+    <div class="grow"></div>
+    <button id="newAll" class="icon" data-icon="new" title="모두 새 대화" hidden></button>
+    <button id="settings" class="icon" data-icon="settings" title="설정"></button>
+  </header>
+  <main id="panels" aria-label="AI 대화창"></main>
+  <footer>
+    <form id="composer" autocomplete="off">
+      <div id="files" aria-live="polite"></div>
+      <div class="input-row">
+        <input id="upload" type="file" multiple hidden>
+        <button type="button" class="icon" id="clip" data-icon="clip" title="파일 첨부"></button>
+        <button type="button" class="icon" id="library" data-icon="book" title="프롬프트 저장소"></button>
+        <span class="divider"></span>
+        <textarea id="question" aria-label="공통 질문" rows="1" placeholder="세 AI에게 동시에 물어보세요" autofocus></textarea>
+        <button id="compareOpen" type="button" title="최근 공통 질문의 답변 비교하기">답변 비교하기</button>
+        <button class="icon" id="send" type="submit" data-icon="send" title="동시에 전송" disabled></button>
+      </div>
+    </form>
+  </footer>
+
+  <template id="pane">
+    <section class="panel">
+      <div class="toolbar">
+        <div class="identity"><img alt=""><strong></strong></div>
+        <span class="status" role="status"></span>
+        <div class="grow"></div>
+        <button class="previous" title="임시 보관한 이전 ChatGPT 입력 보기" hidden>이전 입력</button>
+        <button class="icon refresh" type="button" data-icon="refresh" title="새로고침"></button>
+        <button class="icon reset" data-icon="new" title="새 대화"></button>
+        <a class="icon external" data-icon="external" target="_blank" rel="noopener noreferrer" title="새 탭에서 열기"></a>
+        <button class="icon expand" data-icon="expand" title="크게 보기"></button>
+      </div>
+      <div class="content"></div>
+      <div class="welcome">
+        <button class="launch"><img alt=""><span></span></button>
+        <div class="ribbon" aria-hidden="true"></div>
+      </div>
+      <div class="notice" hidden>
+        <span></span>
+        <a class="login" target="_blank" rel="noopener noreferrer" hidden>사이트 열기</a>
+        <button class="reconnect" hidden>다시 연결</button>
+        <button class="copy">질문 복사</button>
+        <button class="retry">다시 전송</button>
+        <button class="icon dismiss" title="안내 닫기" data-icon="x"></button>
+      </div>
+    </section>
+  </template>
+
+  <dialog id="compare" aria-labelledby="compareTitle">
+    <header class="cx-head">
+      <h2 id="compareTitle">답변 비교하기</h2>
+      <div class="grow"></div><button class="icon close" data-icon="x" title="비교 닫기"></button>
+    </header>
+    <div class="cx-scroll">
+      <div id="cxSetup">
+        <div id="cxExamples" hidden>
+          <label for="cxCase">가상 사례</label>
+          <select id="cxCase"></select>
+        </div>
+        <div id="cxLive">
+          <div class="cx-row"><h3>최근 공통 질문</h3><button id="cxRefresh" type="button">답변 다시 읽기</button></div>
+          <p id="cxOriginal"></p>
+          <p id="cxReadStatus" role="status"></p>
+        </div>
+        <div class="cx-row"><h3 id="cxSources">분석 대상</h3><span id="cxCount"></span></div>
+        <div id="cxChoices" role="group" aria-labelledby="cxSources"></div>
+        <details id="cxDetails">
+          <summary>질문·답변 수정 또는 직접 붙여넣기</summary>
+          <label>질문<textarea id="cxPrompt" rows="2" autocomplete="off" spellcheck="false" placeholder="세 AI에 물어본 같은 질문"></textarea></label>
+          <div id="cxInputs"></div>
+        </details>
+        <div class="cx-row"><h3>전송 내용 미리보기</h3><span id="cxBlind">블라인드 분석</span></div>
+        <div class="cx-preview"><h4 id="cxQuestion"></h4><div id="cxAnswers"></div></div>
+        <p class="cx-privacy">개인정보 자동 검사는 놓치는 내용이 있을 수 있습니다. 전송 전 기밀정보를 확인하세요.</p>
+      </div>
+      <div id="cxBusy" hidden role="status">
+        <div class="cx-loader"></div>
+        <h3>답변을 비교하고 있어요</h3>
+        <p>공통점과 차이점, 확인할 내용을 정리하고 있어요.</p>
+      </div>
+      <div id="cxReport" hidden></div>
+    </div>
+    <div class="cx-foot">
+      <p id="cxError" hidden role="alert"></p>
+      <button id="cxAlternate" hidden>Gemini 3.1 Flash-Lite로 한 번 분석</button>
+      <div id="cxInfo" role="status"></div>
+      <p class="cx-scope">미리보기의 질문과 선택한 답변만 Google Gemini API로 보냅니다. 첨부파일과 이전 대화는 제외됩니다.</p>
+      <button class="primary" id="cxStart">분석 시작</button>
+      <div id="cxActions" hidden>
+        <button id="cxEdit">대상 변경</button>
+        <div class="grow"></div>
+        <button id="cxCopy">전체 결과 복사</button>
+        <button class="primary" id="cxAgain">다시 분석하기</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="previousInput" aria-labelledby="previousTitle">
+    <div class="dialog-head">
+      <h2 id="previousTitle">이전 ChatGPT 입력</h2>
+      <button class="icon close" data-icon="x" title="닫기"></button>
+    </div>
+    <p class="help">ChatGPT가 새 대화에 불러온 글입니다. 이 탭을 닫거나 새로고침하면 임시 보관이 끝납니다.</p>
+    <select id="previousList" aria-label="보관한 입력 선택" autocomplete="off" hidden></select>
+    <textarea id="previousText" aria-label="이전 ChatGPT 입력" rows="6" readonly></textarea>
+    <div class="actions"><button class="primary" id="copyPrevious">복사</button></div>
+  </dialog>
+  <dialog id="install" aria-labelledby="installTitle">
+    <div class="dialog-head">
+      <h2 id="installTitle">Chrome에서 VENN 시작하기</h2>
+      <button class="icon close" data-icon="x" title="설치 안내 닫기"></button>
+    </div>
+    <p>지금은 파일로 열었어요. 실제 AI에 질문하려면 Chrome에 설치해 주세요.</p>
+    <ol>
+      <li>ZIP의 압축을 풀고 Chrome 주소창에 <code>chrome://extensions</code>를 입력하세요.</li>
+      <li><b>개발자 모드</b>를 켜고 <b>압축해제된 확장 프로그램을 로드합니다</b>를 누르세요.</li>
+      <li><code>manifest.json</code>이 들어 있는 폴더를 선택하세요.</li>
+      <li>같은 Chrome에서 각 AI에 로그인한 뒤 퍼즐 아이콘에서 <b>VENN</b>을 열어 주세요.</li>
+    </ol>
+    <div class="actions"><button id="previewOnly">미리보기만 열기</button><button id="copyExtensions" class="primary">설치 주소 복사</button></div>
+  </dialog>
+  <dialog id="preferences" aria-labelledby="settingsTitle">
+    <div class="dialog-head">
+      <h2 id="settingsTitle">설정</h2>
+      <button class="icon close" data-icon="x" title="닫기"></button>
+    </div>
+    <form id="settingsForm">
+      <label class="row">화면 테마
+        <select id="theme">
+          <option value="light">라이트</option>
+          <option value="dark">다크</option>
+          <option value="system">시스템 설정</option>
+        </select>
+      </label>
+      <label class="row">전송 키
+        <select id="hotkey">
+          <option value="enter">Enter</option>
+          <option value="ctrl">Ctrl + Enter</option>
+        </select>
+      </label>
+      <div id="access">
+        <label class="row">Claude 동시 전송<input id="claudeAuto" type="checkbox" role="switch"></label>
+        <p class="help"><a target="_blank" rel="noopener noreferrer" href="https://www.anthropic.com/legal/consumer-terms">Anthropic</a>이 웹 자동 접근을 별도로 허용한 경우에만 사용하세요. 끄면 Claude에는 질문을 복사해 직접 보낼 수 있어요.</p>
+      </div>
+      <div class="actions"><button class="primary">저장</button></div>
+    </form>
+  </dialog>
+  <dialog id="prompts" aria-labelledby="libraryTitle">
+    <div class="dialog-head">
+      <h2 id="libraryTitle">프롬프트 저장소</h2>
+      <button class="icon close" data-icon="x" title="닫기"></button>
+    </div>
+    <div id="browse">
+      <div class="searchbar">
+        <input type="search" placeholder="검색" aria-label="프롬프트 검색" id="search" autocomplete="off">
+        <button class="primary" id="addPrompt">+ 새 프롬프트</button>
+      </div>
+      <div id="promptList"></div>
+    </div>
+    <form id="editPrompt" hidden>
+      <label>제목<input id="promptTitle" required maxlength="60" autocomplete="off"></label>
+      <label>내용<textarea id="promptText" rows="7" required></textarea></label>
+      <div class="actions">
+        <button type="button" id="cancel">취소</button>
+        <button class="primary">저장</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="about" aria-labelledby="previewTitle">
+    <div class="dialog-head"><h2 id="previewTitle">미리보기</h2><button class="icon close" data-icon="x" title="닫기"></button></div>
+    <p>이 화면에서는 질문과 파일을 외부로 보내지 않아요. 해봄캠프 예시를 불러온 뒤 전송하면 가상의 답변 세 개를 비교할 수 있어요.</p>
+    <div class="actions"><button class="primary" id="sample">예시 불러오기</button></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

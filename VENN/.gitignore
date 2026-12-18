@@ -1,0 +1,8 @@
+.cache/
+node_modules/
+*.zip
+test-results/
+.env
+.env.*
+!.env.example
+*.log
