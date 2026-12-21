@@ -16,7 +16,7 @@ function refresh() {
   for (const file of files) {
     const tag = element('div','file');
     tag.title = file.name;
-    const remove = icon(element('button','icon'), 'x', file.name + ' 삭제');
+    const remove = icon(element('button','icon'), 'x', file.name + ' ' +t('삭제'));
     remove.type = 'button';
     remove.disabled = sending || reading;
     remove.onclick = () => { files.splice(files.indexOf(file), 1); refresh(); question.focus(); };
@@ -52,11 +52,14 @@ async function addFiles(selected) {
   try {
     for (const file of selected) {
       const checked = await Attachments.validateAttachmentFile(file, files);
-      if (!checked.ok) { toast(file.name + ' · ' + (fileErrors[checked.errorCode] || '지원하지 않는 형식이에요.')); continue; }
+      if (!checked.ok) { toast(file.name + ' · ' + t(fileErrors[checked.errorCode] || '지원하지 않는 형식이에요.')); continue; }
       if (files.some(f => f.name === file.name && f.size === file.size && f.lastModified === file.lastModified)) {
         toast('이미 첨부한 파일이에요.'); continue;
       }
-      files.push(file.type ? file : new File([file], file.name, {type:checked.mimeType, lastModified:file.lastModified}));
+      // A disk-backed File can lose its read grant when a cross-origin
+      // composer is remounted. Share a bounded in-memory snapshot instead.
+      const bytes=await file.arrayBuffer();
+      files.push(new File([bytes],file.name,{type:checked.mimeType || file.type,lastModified:file.lastModified}));
     }
   } catch { toast('파일을 읽을 수 없어요. 다시 선택해 주세요.'); }
   finally { reading = false; refresh(); question.focus(); }
@@ -103,11 +106,14 @@ composer.onsubmit = async event => {
   if (send.disabled || sending || !question.value.trim()) return;
   if (panels.some(p=>p.refreshing)) return toast('새로고침이 끝나면 전송하세요.');
   if (panels.some(p => p.pending)) return toast('이전 전송이 끝날 때까지 기다려 주세요.');
-  const request = { text: question.value, files: [...files] };
+  // Freeze one message for every recipient, manual copy, retry and comparison.
+  const original = question.value;
+  const text = settings.instructions ? settings.instructions + '\n' + original : original;
+  const request = { text, original, files: [...files] };
   sending = true;
   refresh();
   toggleWide(null);
-  icon(send, 'spinner', '전송 중').classList.add('loading');
+  icon(send, 'spinner', t('전송 중')).classList.add('loading');
   try {
     await frameSetup;
     if (!demo) {
@@ -129,6 +135,7 @@ composer.onsubmit = async event => {
     question.focus();
   }
 };
+document.addEventListener('labels-updated',refresh);
 
 const library = $('#prompts');
 const search = $('#search');
@@ -152,21 +159,21 @@ function listPrompts() {
     if (!(title + ' ' + text).toLowerCase().includes(filter)) return;
     const row = element('div','prompt');
     const use = element('button','use');
-    use.title = '입력창에 넣기';
+    use.title = t('입력창에 넣기');
     use.append(element('strong','',title), element('small','',text));
     use.onclick = () => { library.close(); usePrompt(text); };
-    const edit = icon(element('button','icon'),'new', title + ' 수정');
+    const edit = icon(element('button','icon'),'new', title + ' ' +t('수정'));
     edit.onclick = () => editPrompt(index);
-    const remove = icon(element('button','icon'),'delete',title + ' 삭제');
+    const remove = icon(element('button','icon'),'delete',title + ' ' +t('삭제'));
     remove.onclick = () => {
-      if (!confirm('‘' + title + '’ 프롬프트를 삭제할까요?')) return;
+      if (!confirm(settings.language==='en'?'Delete “'+title+'”?':'‘' + title + '’ 프롬프트를 삭제할까요?')) return;
       const next = prompts.filter((_, i) => i !== index);
       if (write('prompts', next)) { prompts = next; listPrompts(); }
     };
     row.append(use, edit, remove);
     list.append(row);
   });
-  if (!list.childElementCount) list.append(element('p','help', filter ? '검색 결과가 없어요.' : '자주 쓰는 질문을 저장해 보세요.'));
+  if (!list.childElementCount) list.append(element('p','help', t(filter ? '검색 결과가 없어요.' : '자주 쓰는 질문을 저장해 보세요.')));
 }
 function editPrompt(index) {
   editing = index;
@@ -189,7 +196,7 @@ $('#cancel').onclick = listPrompts;
 editor.onsubmit = event => {
   event.preventDefault();
   const item = {title:$('#promptTitle').value.trim(), text:$('#promptText').value};
-  if (!item.title || !item.text.trim()) { alert('제목과 내용을 입력해 주세요.'); return; }
+  if (!item.title || !item.text.trim()) { alert(t('제목과 내용을 입력해 주세요.')); return; }
   const next = [...prompts];
   if (editing === -1) next.unshift(item);
   else next[editing] = item;

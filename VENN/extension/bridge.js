@@ -28,7 +28,7 @@
   }
   const geminiField = 'textarea, [contenteditable]:not([contenteditable="false"]), input[type="text"]';
   const geminiContainer = 'input-container, input-area-v2, .input-area-container, .input-area, form, [data-testid="composer"]';
-  const geminiTools = 'button[aria-label*="도구 및 업로드"],button[aria-label*="tools and upload" i],button[aria-label="Upload & tools" i],button[aria-label="음성기록"]';
+  const geminiTools = 'button[aria-label*="업로드 및 도구"],button[aria-label*="upload and tools" i],button[aria-label*="도구 및 업로드"],button[aria-label*="tools and upload" i],button[aria-label="Upload & tools" i],button[aria-label="음성기록"]';
   function fieldLabel(node) {
     const root = node.getRootNode();
     const refs = (node.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
@@ -135,6 +135,12 @@
     return text.replace(/\n$/, '');
   }
   const draft = input => normalize(editorText(input));
+  function matchesPrompt(input, expected) {
+    if (draft(input) === expected) return true;
+    // Some Gemini editors nest all line blocks under one wrapper.
+    return gemini && input.isContentEditable && expected.includes('\n') &&
+      normalize(input.innerText) === expected;
+  }
 
   // ChatGPT sometimes rehydrates an old sent prompt on the new-chat page.
   // Only the initial plain text qualifies. Once the user edits it, protect it.
@@ -170,7 +176,15 @@
   }
   function fill(input, text) {
     input.focus({preventScroll:true});
+    if (gemini && text.includes('\n') &&
+        (!input.isConnected || document.activeElement!==input || draft(input))) return;
     if (input.matches('textarea,input')) {
+      // Use a browser edit for controlled multi-line fields. A synthetic
+      // value + input event can be rolled back on the next render.
+      if (gemini && text.includes('\n') && input.tagName==='TEXTAREA') {
+        input.select();
+        if (document.execCommand('insertText', false, text) || draft(input)) return;
+      }
       const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
       setter.call(input, text);
@@ -184,104 +198,255 @@
     selection.removeAllRanges();
     selection.addRange(range);
     document.dispatchEvent(new Event('selectionchange'));
+    if (gemini && text.includes('\n') && !input.matches('.ql-editor')) {
+      // Give the site's editor one plain-text paste instead of a sequence
+      // of partial paragraph edits. This never reads the user's clipboard.
+      const data = new DataTransfer();
+      data.setData('text/plain', text);
+      const paste = new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true,composed:true});
+      if (!input.dispatchEvent(paste) || !input.isConnected || draft(input)) return;
+    }
     if (!document.execCommand('insertText', false, text) && !draft(input)) {
       input.replaceChildren(document.createTextNode(text));
       input.dispatchEvent(new InputEvent('input', {bubbles:true, data:text, inputType:'insertText'}));
     }
   }
 
-  const attachmentSelector = [
-    'uploader-file-preview', '.file-preview-chip', 'mat-basic-chip', '[data-test-id="file-preview"]',
+  const fileCards = [
+    'uploader-file-preview', 'file-preview', '.file-preview-chip', 'file-chip',
+    '.attachment-preview-wrapper > *:not(:empty)', '[data-test-id="file-preview"]',
     '[data-test-id="image-preview"]', '[data-testid="attachment"]', '[data-testid*="file-preview"]',
     '[data-testid*="file-thumbnail"]', '[data-testid*="file-upload-card"]', '[data-file-name]',
+  ].join(',');
+  const removeFileButtons = [
+    '[data-testid*="remove-file"]', '[data-testid*="remove-attachment"]',
     'button[aria-label^="Remove file" i]', 'button[aria-label^="Remove attachment" i]',
     'button[aria-label^="Remove image" i]', 'button[aria-label*="파일 삭제"]',
-    'button[aria-label*="첨부파일 제거"]'
+    'button[aria-label*="파일 제거"]','button[aria-label*="이미지 삭제"]','button[aria-label*="이미지 제거"]',
+    'button[aria-label*="첨부 삭제"]','button[aria-label*="첨부 제거"]',
   ].join(',');
-  const previewSelector = attachmentSelector + ', img[src^="blob:"], img[src^="data:image/"]';
+  const attachmentSelector = [fileCards,removeFileButtons,'img[src^="blob:"]','[style*="background-image"][style*="blob:"]'].join(',');
+  function uploadArea(input) {
+    if (gemini) return input.closest('input-container,input-area-v2,.input-area-container,form') || composer(input);
+    if (gpt) return input.closest('[data-testid="composer-container"],#thread-bottom-container') || composer(input);
+    return composer(input);
+  }
+  // Signed-in Gemini can render its attachment list beside the editor.
+  // Both the thumbnail and its remove button can be icon-only, with the
+  // filename available only in their accessible names.
+  function geminiAttachmentList(input) {
+    if (!gemini) return null;
+    const history='article,user-query,model-response,[data-testid="user-query"],[data-test-id="user-query"],[aria-label^="나("],[aria-label^="You ("],[role=log],[role=feed],nav,aside,[hidden],[aria-hidden=true]';
+    let inside=input;
+    for(let scope=input.parentElement;scope && !scope.matches('html,body');inside=scope,scope=scope.parentElement){
+      for(const list of scope.querySelectorAll('ul,ol,[role=list]')){
+        if(inside.contains(list) || list.contains(input) || list.closest(history))continue;
+        const rows=[...list.querySelectorAll('li,[role=listitem]')].filter(item=>
+          item.closest('ul,ol,[role=list]')===list && (visible(item) || find('button,[role=button]',item)));
+        if(!rows.length)continue;
+        const named=/첨부(?:된)?\s*파일|attached files|attachments/i.test(fieldLabel(list));
+        const remove=rows.every(row=>[...row.querySelectorAll('button,[role=button]')].some(button=>
+          /(\.\w{1,8}\s*(삭제|제거)|(?:remove|delete)\s+.+\.\w{1,8})/i.test(fieldLabel(button))));
+        if(named || remove)return {list,rows};
+      }
+      if(scope.matches('main,[role=main]'))break;
+    }
+    return null;
+  }
+  const fileLabel = s=>normalize(s).normalize('NFC').toLowerCase();
+  function matchesGeminiFiles(rows,names) {
+    if(rows.length!==names.length)return false;
+    const remaining=names.slice();
+    for(const row of rows) {
+      const labels=[row,...row.querySelectorAll('button,[role=button],img,[data-file-name]')].flatMap(n=>
+        [n.ariaLabel,n.title,n.alt,n.dataset.fileName,n.innerText,fieldLabel(n)].filter(Boolean).map(fileLabel));
+      const match=remaining.findIndex(name=>labels.some(label=>
+        label===name || label===name+' 삭제' || label===name+' 제거' ||
+        label==='remove '+name || label==='delete '+name || label==='remove file '+name));
+      if(match<0)return false;
+      remaining.splice(match,1);
+    }
+    return true;
+  }
+  const hasExistingFiles = input => !!(geminiAttachmentList(input) || find(attachmentSelector,uploadArea(input)));
   const uploadButtons = [
     'button[data-testid="composer-attach-button"]', 'button[aria-label="Upload & tools"]',
     'button[aria-label="Open upload file menu"]', 'button[aria-label="Add files"]',
-    'button[aria-label="파일 추가"]', 'button[aria-label="파일 업로드 메뉴 열기"]',
+    'button[aria-label="파일 추가"]', 'button[aria-label="파일 등 추가"]','button[aria-label="파일 업로드 메뉴 열기"]',
     'button[aria-label="파일 첨부"]', 'button[aria-label="Upload file"]',
     'button[aria-label="Attach file"]', 'input-container button.upload-card-button', 'input-container .add-button'
   ].join(',');
   function fileInput(input, files) {
-    for (const root of [composer(input), document]) {
-      const nodes = [...root.querySelectorAll('input[type=file]:not([capture])')];
-      const usable = nodes.filter(n => !n.disabled && (n.multiple || files.length === 1) &&
-        files.every(file => Attachments.matchesInputAccept(n, file)));
-      if (usable.length) return usable.find(n => n.dataset.testid === 'file-upload-input') || usable[0];
+    const root=uploadArea(input);
+    const photos=files.every(f=>f.type.startsWith('image/'));
+    const choices=[];
+    for (const node of document.querySelectorAll('input[type=file]:not([capture])')) {
+      if (node.matches(':disabled,[aria-disabled=true]') || (!node.multiple && files.length>1) ||
+          !files.every(file=>Attachments.matchesInputAccept(node,file))) continue;
+      if (node.closest('nav,aside,[role=navigation],header') ||
+          /avatar|profile|camera|프로필|카메라/i.test(node.id+' '+node.name+' '+fieldLabel(node))) continue;
+      const local=root.contains(node);
+      if (!local && node.form && node.form!==input.closest('form')) continue;
+      const photoPicker=photos && (/photos-input/.test(node.id) ||
+        /(^|,)\s*image\/\*\s*(,|$)/i.test(node.accept));
+      const dedicated=node.matches('[data-testid="file-upload-input"],[id*="composer-"],#upload-file,.hidden-file-input') ||
+        node.closest('images-files-uploader,uploader');
+      if (!local && !dedicated && !claude) continue;
+      const score=(local?16:0)+(photoPicker?8:0)+(dedicated?4:0)+(node.accept?2:0)+(node.multiple?1:0);
+      choices.push({node,score});
     }
+    return choices.sort((a,b)=>b.score-a.score)[0]?.node;
   }
-  function previewCount(root) {
-    const nodes = [...root.querySelectorAll(previewSelector)].filter(visible);
-    return nodes.filter(node => !nodes.some(other => node !== other && other.contains(node))).length;
+  function countDistinct(root, selector) {
+    const nodes=[...root.querySelectorAll(selector)].filter(visible);
+    return nodes.filter(node=>!nodes.some(other=>node!==other && node.contains(other))).length;
   }
-  const uploading = root => find('[role=progressbar], progress, [aria-busy=true], .uploading, mat-progress-spinner', root);
-  const rejected = root => find('[role=alert], [data-state=error], [data-status=error], .upload-error', root);
-  async function attach(input, files) {
-    let picker = fileInput(input, files);
-    if (!picker) {
-      const menu = find(uploadButtons, composer(input)) || (gemini ?
-        find('button[aria-label*="도구 및 업로드"],button[aria-label*="tools and upload" i]', composer(input)) : null);
-      if (!enabled(menu)) return false;
+  function previewCounts(root) {
+    // Different views of a single upload (image, remove button and name)
+    // must never add up to multiple attached files.
+    return [fileCards,'img[src], [style*="background-image"]',
+      removeFileButtons+',button[aria-label="삭제"],button[aria-label="제거"],button[aria-label="Remove" i]']
+      .map(selector=>countDistinct(root,selector));
+  }
+  function uploading(root) {
+    return [...root.querySelectorAll('[role=progressbar],progress,[aria-busy=true],.uploading,mat-progress-spinner')].some(n=>
+      visible(n) && !(n.matches('progress') && n.position===1) &&
+      !(n.hasAttribute('aria-valuenow') && +n.getAttribute('aria-valuenow') >= +(n.getAttribute('aria-valuemax') || 100)));
+  }
+  function rejected(root) {
+    if(find('[data-state=error], [data-status=error], .upload-error',root))return true;
+    return [...document.querySelectorAll('[role=alert],mat-snack-bar-container,[data-sonner-toast]')].some(n=>
+      visible(n) && /실패|오류|할 수 없|초과|지원하지|error|failed|unable|cannot|unsupported|too large|limit reached/i.test(n.innerText));
+  }
+  function geminiUploadDialog() {
+    if (!gemini) return false;
+    return [...document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog],mat-dialog-container')].some(el=>
+      visible(el) && /이미지 및 파일에서 콘텐츠 생성|업로드하는 이미지 또는 파일|create content (?:from|with) images and files|images or files you upload/i.test(el.innerText));
+  }
+  async function attach(input, files, id) {
+    let picker=fileInput(input,files);
+    const photos=files.every(f=>f.type.startsWith('image/'));
+    const paste=!picker && (gpt || gemini) && photos;
+    if (!picker && !paste) {
+      const area=uploadArea(input);
+      const menu=find(uploadButtons,area) || (gemini && find(geminiTools,area));
+      if (!menu || !enabled(menu)) return false;
       menu.click();
-      picker = await until(() => fileInput(input, files), 1400);
+      picker=await until(()=>fileInput(input,files),1400);
       if (!picker) return false;
     }
-    const transfer = new DataTransfer();
-    files.forEach(file => transfer.items.add(file));
-    picker.files = transfer.files;
-    if (picker.files.length !== files.length) return false;
-    const root = composer(input);
-    const count = previewCount(root);
-    const names = files.map(f => f.name.toLowerCase());
-    const before = root.innerText.toLowerCase();
-    picker.dispatchEvent(new Event('input', {bubbles:true, composed:true}));
-    picker.dispatchEvent(new Event('change', {bubbles:true, composed:true}));
-    // Never silently continue with a text-only message after a failed upload.
-    const hasAttachments = () => {
-      if (!input.isConnected || rejected(root)) return 'error';
-      if (uploading(root)) return false;
-      const text = root.innerText.toLowerCase();
-      const named = new Set(names).size === names.length && names.every(name => !before.includes(name) && text.includes(name));
-      return named || previewCount(root) >= count + files.length;
+    const root=uploadArea(input);
+    const counts=previewCounts(root);
+    const names=files.map(f=>fileLabel(f.name));
+    const before=fileLabel(root.innerText);
+    const transfer=new DataTransfer();
+    files.forEach(file=>transfer.items.add(file));
+    if (paste) {
+      input.focus({preventScroll:true});
+      input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,composed:true,clipboardData:transfer}));
+    } else {
+      picker.files=transfer.files;
+      if(picker.files.length!==files.length)return false;
+      picker.dispatchEvent(new Event('input',{bubbles:true,composed:true}));
+      picker.dispatchEvent(new Event('change',{bubbles:true,composed:true}));
+    }
+    // A site can recreate its entire composer during upload. Re-read it
+    // instead of treating a detached element as a failed upload.
+    let sawList=false;
+    const hasAttachments=()=>{
+      const current=editor();
+      if(!current)return false;
+      const area=uploadArea(current);
+      if(rejected(area))return 'error';
+      if(uploading(area))return false;
+      const attached=geminiAttachmentList(current);
+      if(attached){
+        sawList=true;
+        if(rejected(attached.list))return 'error';
+        return !uploading(attached.list) && matchesGeminiFiles(attached.rows,names);
+      }
+      if(sawList)return false;
+      const text=fileLabel(area.innerText);
+      const named=new Set(names).size===names.length && names.every(name=>!before.includes(name) &&
+        text.includes(name) && !fileLabel(draft(current)).includes(name));
+      return named || previewCounts(area).some((count,i)=>count>=counts[i]+files.length);
     };
-    const ready = await until(hasAttachments, 16000);
-    if (ready !== true) return false;
-    await delay(400);
-    return hasAttachments() === true ? hasAttachments : false;
+    let stableSince=0, prompted=false, deadline=Date.now()+22500;
+    while(Date.now()<deadline){
+      // Never accept, dismiss or otherwise interact with a site's consent UI.
+      // Pause once for the user, then require fresh evidence of the upload.
+      if (geminiUploadDialog()) {
+        if (prompted) return 'consent';
+        prompted=true;
+        stableSince=0;
+        notify('UPLOAD_CONFIRMATION',{id,waiting:true});
+        const closed=await until(()=>!geminiUploadDialog(),90000);
+        if(!closed)return 'consent';
+        notify('UPLOAD_CONFIRMATION',{id,waiting:false});
+        deadline=Date.now()+22500;
+      }
+      const state=hasAttachments();
+      if(state==='error') return false;
+      if(!state)stableSince=0;
+      else {
+        stableSince ||= Date.now();
+        if(Date.now()-stableSince>=600)return hasAttachments;
+      }
+      await delay(120);
+    }
+    return false;
   }
   async function submit({id, text, files, turn}) {
     if (isBusy()) return 'busy';
-    const input = await until(editor, 6600);
+    let input = await until(editor, 6600);
     if (!input) return 'missing';
-    const root = composer(input);
-    if (find(attachmentSelector, root)) return 'attached';
+    const startURL = location.href;
+    if (hasExistingFiles(input)) return 'attached';
     // A restore may arrive between the first ready notification and our next poll.
     rememberInitial(input);
     const previous = editorText(input);
     const restored = Boolean(normalize(previous));
     if (restored && !await holdInitial(id, previous)) return 'draft';
     const safeToFill = () => input.isConnected && editor() === input &&
-      editorText(input) === previous && (!restored || (chatHome() && !edited && previous === initialText));
+      (editorText(input) === previous || (gemini && !restored && !draft(input))) && (!restored || (chatHome() && !edited && previous === initialText));
     if (!safeToFill() || isBusy()) return 'edited';
-    if (find(attachmentSelector, root)) return 'attached';
-    const hasAttachments = files.length ? await attach(input, files) : null;
+    if (hasExistingFiles(input)) return 'attached';
+    const hasAttachments = files.length ? await attach(input, files, id) : null;
+    if (hasAttachments==='consent') return 'consent';
     if (files.length && !hasAttachments) return 'upload';
+    if (hasAttachments) {
+      const current=editor();
+      if (!current || location.href!==startURL) return 'edited';
+      input=current;
+    }
+    const geminiLines = gemini && text.includes('\n');
+    if (geminiLines) {
+      // The initial Gemini field can be replaced on focus. Never write over
+      // another draft or move into a different conversation during the swap.
+      input.focus({preventScroll:true});
+      await delay(100);
+      const current=await until(editor,1200);
+      if (!current || location.href!==startURL || draft(current)) return 'edited';
+      input=current;
+      if (!hasAttachments && hasExistingFiles(input)) return 'attached';
+    }
     if (!safeToFill() || isBusy()) return 'edited';
     initialText = '';
-    if (!restored || previous !== text) fill(input, text);
+    // A single-line HTML input silently strips LF. Preserve line boundaries
+    // there with a Unicode line separator, which comparison treats as whitespace.
+    const content = geminiLines && input.tagName==='INPUT' ? text.replace(/\r?\n/g,'\u2028') : text;
+    if (!restored || previous !== text) fill(input, content);
     await delay(140);
-    const expected = normalize(text);
+    const expected = normalize(content);
     const button = await until(() => {
-      if (!input.isConnected || draft(input) !== expected || isBusy()) return null;
-      if (hasAttachments && hasAttachments() !== true) return null;
-      if (!files.length && find(attachmentSelector, root)) return null;
+      const current=editor();
+      if (!input.isConnected && (hasAttachments || geminiLines) && current) input=current;
+      if (!input.isConnected || current!==input || location.href!==startURL || !matchesPrompt(input,expected) || isBusy()) return null;
+      if (hasAttachments && (geminiUploadDialog() || hasAttachments() !== true)) return null;
+      if (!files.length && hasExistingFiles(input)) return null;
       return sendButton(input);
     }, 6800);
-    if (!button) return draft(input) !== expected ? 'edited' : 'button';
+    if (!button) return !matchesPrompt(input,expected) ? 'edited' : 'button';
     comparisonTurn.markSubmission(turn);
     button.click();
     // A click alone isn't confirmation. Don't retry when state is ambiguous.
@@ -326,7 +491,7 @@
       function risk() {
         if (working) return 'working';
         const input = editor();
-        if (input && (draft(input) || find(attachmentSelector,composer(input)))) return 'draft';
+        if (input && (draft(input) || hasExistingFiles(input))) return 'draft';
         return isBusy() ? 'streaming' : 'ready';
       }
       const before = risk();

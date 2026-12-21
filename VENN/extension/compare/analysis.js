@@ -25,7 +25,96 @@
     const pick = crypto.getRandomValues(new Uint32Array(1))[0] % choices.length;
     return {example, slots:choices[pick]};
   }
-  function prepare(request) {
+  // The Worker uses the same extractive algorithm. Nothing is generated or
+  // sent to an extra model. Count Unicode code points, including the gap marks.
+  const answerBudget = 60000;
+  const sizeOf = s => /[\uD800-\uDBFF]/.test(s) ? Array.from(s).length : s.length;
+  function excerpt(text, budget, terms) {
+    const units = [];
+    // Paragraphs, list rows and sentences stay intact where possible. Bound
+    // unpunctuated runs so even a single very long line retains both ends.
+    for (const part of text.split(/\n+|(?<=[.!?。！？])[ \t]+/u)) {
+      const line = part.trim();
+      if (!line) continue;
+      if (line.length <= 600) units.push(line);
+      else {
+        const chars = Array.from(line);
+        for (let pos=0; pos<chars.length;) {
+          let end = Math.min(chars.length,pos+600);
+          if (end<chars.length) {
+            let cut=end;
+            while (cut>pos+360 && !/[\s,;，。！？]/u.test(chars[cut-1])) cut--;
+            if (cut>pos+360) end=cut;
+          }
+          const piece=chars.slice(pos,end).join('').trim();
+          if (piece) units.push(piece);
+          pos=end;
+        }
+      }
+    }
+    const seen = new Set();
+    const ranked = units.map((body,i)=>{
+      const key=body.toLowerCase().replace(/\s+/g,' ');
+      let score=0;
+      if (/핵심|결론|요약|따라서|결과|주요|원인|영향|전망|summary|conclu|therefore|finding|key point/i.test(body)) score+=6;
+      if (/다만|하지만|예외|반면|한계|불확실|아니|않[다은는습]|however|except|unless|caveat|\bnot\b/i.test(body)) score+=5;
+      if (/근거|출처|연구|보고서|자료|통계|https?:\/\/|evidence|source|study|according to/i.test(body)) score+=5;
+      if (/\d/.test(body)) score+=3;
+      if (/^(?:#{1,6}\s|\d+[.)]\s|[-*•]\s)/.test(body)) score+=2;
+      if (terms.some(term=>key.includes(term))) score+=4;
+      if (seen.has(key)) score-=24;
+      seen.add(key);
+      if (i===0 || i===units.length-1) score=100;
+      return {i,score,len:sizeOf(body)};
+    });
+    // Cover the entire answer, even when most highly scored facts are near
+    // the start. Rank inside each band, then merge and restore source order.
+    const stride=Math.ceil(units.length/20);
+    for(let i=0;i<ranked.length;i+=stride){
+      const band=ranked.slice(i,i+stride).sort((a,b)=>b.score-a.score);
+      band.forEach((entry,j)=>{entry.score-=8*j/band.length;});
+    }
+    ranked.sort((a,b)=>b.score-a.score || a.i-b.i);
+    const gap='\n[…]\n', keep=new Set();
+    let remaining=budget;
+    for (const {i,len} of ranked) {
+      // Separated runs need an omission marker. Joining two runs removes one.
+      let cost=len+(keep.size ? gap.length : 0);
+      if (keep.has(i-1)) cost-=gap.length-1;
+      if (keep.has(i+1)) cost-=gap.length-1;
+      if (cost<=remaining) { keep.add(i); remaining-=cost; }
+    }
+    let result='';
+    for (let i=0;i<units.length;i++) {
+      if (!keep.has(i)) continue;
+      if (result) result+=keep.has(i-1)?'\n':gap;
+      result+=units[i];
+    }
+    return result;
+  }
+  function fitAnswers(question, answers, info) {
+    if (info) { delete info.total; delete info.sent; }
+    const lengths=answers.map(sizeOf);
+    const total=lengths.reduce((sum,n)=>sum+n,0);
+    if (total<=answerBudget) return answers;
+    // Leave short answers unchanged. Share the remaining room equally among
+    // long ones. The allocation must not depend on the randomized blind order.
+    let left=answerBudget, count=answers.length;
+    for (const n of [...lengths].sort((a,b)=>a-b)) {
+      if (n>left/count) break;
+      left-=n;
+      count--;
+    }
+    const budget=Math.floor(left/count);
+    const terms=[...new Set(question.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu)||[])].slice(0,16);
+    const fitted=answers.map((s,i)=>lengths[i]<=budget ? s : excerpt(s,budget,terms));
+    const sent=fitted.reduce((sum,s)=>sum+sizeOf(s),0);
+    if (sent>answerBudget || fitted.some(s=>!s)) fail('LONG');
+    if (detect(fitted.filter((s,i)=>s!==answers[i]))) fail('PRIVACY');
+    if (info) Object.assign(info,{total,sent});
+    return fitted;
+  }
+  function prepare(request, info=null) {
     if (request && Object.keys(request).length === 1 && Object.hasOwn(request,'live')) {
       const live = request.live;
       if (!live || typeof live !== 'object' || Object.keys(live).sort().join() !== 'answers,question' ||
@@ -35,12 +124,13 @@
       if (n > 3 || ids.slice(0,n).some(id=>!Object.hasOwn(live.answers,id))) fail('INVALID');
       const texts = [live.question,...ids.slice(0,n).map(id=>live.answers[id])];
       if (texts.some(s=>typeof s!=='string' || !s.trim() || s.includes('\0'))) fail('INVALID');
-      if (texts.some((s,i)=>s.length>(i===0 ? 8000 : 20000))) fail('LONG');
+      if (live.question.length>8000) fail('LONG');
       if (detect(texts)) fail('PRIVACY');
       const [question,...answers] = texts.map(clean);
       if (!question || answers.some(s=>!s)) fail('FEW');
-      if (detect([question,...answers])) fail('PRIVACY');
-      return {question,answers:Object.fromEntries(answers.map((s,i)=>[ids[i],s]))};
+      if (detect([question,...answers].filter((s,i)=>s!==texts[i]))) fail('PRIVACY');
+      const fitted=fitAnswers(question,answers,info);
+      return {question,answers:Object.fromEntries(fitted.map((s,i)=>[ids[i],s]))};
     }
     if (!request || Object.keys(request).sort().join() !== 'example,slots') fail('INVALID');
     const {example, slots} = request;
@@ -54,12 +144,12 @@
     if (detect([question,...body])) fail('PRIVACY');
     return {question, answers:Object.fromEntries(body.map((text,i) => [ids[i],text]))};
   }
-  function live(question,answers,slots) {
+  function live(question,answers,slots,info=null) {
     if (!Array.isArray(slots) || slots.length < 2) fail('FEW');
     if (slots.length>3 || new Set(slots).size!==slots.length ||
         slots.some(i=>!Number.isInteger(i) || i<0 || i>2)) fail('INVALID');
     // Never send service names, slot indices, turn IDs or unselected content.
-    return {live:prepare({live:{question,answers:Object.fromEntries(slots.map((slot,i)=>[ids[i],answers[slot]]))}})};
+    return {live:prepare({live:{question,answers:Object.fromEntries(slots.map((slot,i)=>[ids[i],answers[slot]]))}},info)};
   }
   // The schema contains only anonymous labels. Unselected sources do not exist.
   function schema(labels) {

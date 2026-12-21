@@ -24,6 +24,7 @@ const failures = {
   draft: '작성 중인 글을 남겨 뒀어요. 입력창을 비운 뒤 다시 전송하세요.',
   attached: '이미 첨부된 파일이 있어요. 파일을 확인한 뒤 다시 전송하세요.',
   upload: '첨부를 확인하세요. 자동 전송을 멈췄어요.',
+  consent: 'Gemini의 첫 업로드 안내를 확인한 뒤 첨부 상태를 확인하세요.',
   edited: '입력 내용을 확인하고 직접 보내세요.',
   button: '입력창에서 직접 보내세요.',
   unknown: '전송 여부를 확인하세요.',
@@ -34,12 +35,106 @@ const connectionIssues = {
   login: ['로그인 필요', '새 탭에서 로그인한 뒤 다시 연결하세요.'],
   missing: ['연결 확인', '입력창을 찾지 못했어요. 로그인과 연결을 확인하세요.']
 };
-const panels = [];
+const allPanels = [];
+const panels = []; // Only enabled panels, in the current visual order.
+function layoutPanels(){
+  const active=visibleProviders().map(p=>allPanels.find(panel=>panel.id===p.id));
+  panels.splice(0,panels.length,...active);
+  const grid=$('#panels');
+  grid.style.setProperty('--panel-count',String(panels.length));
+  for(const p of allPanels){
+    p.root.hidden=!panels.includes(p);
+    if(p.root.hidden){clearTimeout(p.timer);p.root.classList.remove('wide');}
+  }
+  // Moving live iframe elements via appendChild would reload their documents.
+  panels.forEach((panel,index)=>{
+    if(grid.children[index]!==panel.root) grid.moveBefore(panel.root,grid.children[index]);
+  });
+  $('#newAll').hidden=!panels.some(p=>p.root.classList.contains('active'));
+}
+
+function setupPanelDrag() {
+  const grid = $('#panels');
+  let drag;
+  function locked() {
+    return sending || reading || $('dialog[open]') || grid.querySelector('.wide') ||
+      panels.some(panel => panel.pending || panel.refreshing);
+  }
+  function hit(event) {
+    // Pointer capture keeps events on the grid, even over a different site's frame.
+    const root = document.elementFromPoint(event.clientX, event.clientY)?.closest('.panel');
+    return panels.find(panel => panel.root === root && panel !== drag.source);
+  }
+  function cancel() {
+    if (!drag) return;
+    const {pointerId, target, badge} = drag;
+    drag = null;
+    if (grid.hasPointerCapture(pointerId)) grid.releasePointerCapture(pointerId);
+    grid.classList.remove('reordering');
+    target?.root.classList.remove('drop-target');
+    badge?.remove();
+  }
+  grid.addEventListener('pointerdown', event => {
+    if (drag || !event.isPrimary || event.button !== 0 || !event.target.closest('.toolbar') ||
+        event.target.closest('button,a') || locked()) return;
+    const source = panels.find(panel => panel.root.contains(event.target));
+    if (!source) return;
+    event.preventDefault();
+    grid.setPointerCapture(event.pointerId);
+    drag = {source, pointerId:event.pointerId, x:event.clientX, y:event.clientY};
+  });
+  grid.addEventListener('pointermove', event => {
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!(event.buttons & 1) || locked()) return cancel();
+    const {clientX:x, clientY:y} = event;
+    if (!drag.badge) {
+      if (Math.hypot(x-drag.x, y-drag.y) < 6) return;
+      grid.classList.add('reordering');
+      const badge = element('div', 'panel-drag-badge', drag.source.name);
+      badge.setAttribute('aria-hidden', 'true');
+      badge.prepend(drag.source.get('.identity img').cloneNode());
+      document.body.append(badge);
+      drag.badge = badge;
+    }
+    const badgeX = Math.max(60, Math.min(x, innerWidth-60));
+    drag.badge.style.transform = `translate(${badgeX}px, ${Math.max(50, y)}px)`;
+    const target = hit(event);
+    if (target !== drag.target) {
+      drag.target?.root.classList.remove('drop-target');
+      target?.root.classList.add('drop-target');
+      drag.target = target;
+    }
+  });
+  grid.addEventListener('pointerup', event => {
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const source = drag.source;
+    const target = drag.badge && !locked() && hit(event);
+    cancel();
+    if (!target) return;
+    // Only visible slots move. A disabled agent keeps its place when re-enabled.
+    const visible = moveAgent(panels.map(p=>p.id), panels.indexOf(source), panels.indexOf(target));
+    let i = 0;
+    const order = settings.order.map(id => id === settings.off ? id : visible[i++]);
+    savePreferences({...settings, order});
+  });
+  for (const type of ['pointercancel','lostpointercapture']) {
+    grid.addEventListener(type, event => {
+      if (drag?.pointerId === event.pointerId) cancel();
+    });
+  }
+  window.addEventListener('blur', cancel);
+  window.addEventListener('resize', cancel);
+  document.addEventListener('preferences-updated', cancel);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') cancel();
+  });
+}
+
 function toggleWide(target) {
   for (const pane of panels) {
     const wide = pane === target && !pane.root.classList.contains('wide');
     pane.root.classList.toggle('wide', wide);
-    icon(pane.get('.expand'), wide ? 'shrink' : 'expand', pane.name + (wide ? ' 나란히 보기' : ' 크게 보기'));
+    icon(pane.get('.expand'), wide ? 'shrink' : 'expand', pane.name + ' ' + t(wide ? '나란히 보기' : '크게 보기'));
   }
 }
 
@@ -49,6 +144,7 @@ class Panel {
     this.origin = new URL(this.url).origin;
     this.root = $('#pane').content.firstElementChild.cloneNode(true);
     this.root.classList.add(this.id);
+    registerLabels(this.root);
     this.root.setAttribute('aria-label', this.name);
     this.get = selector => $(selector, this.root);
     this.content = this.get('.content');
@@ -56,7 +152,7 @@ class Panel {
     this.get('.ribbon').innerHTML = ribbon(provider, index);
     for (const img of this.root.querySelectorAll('img')) img.src = 'assets/' + this.id + '.svg';
     this.get('.launch span').textContent = this.get('strong').textContent = this.name;
-    this.root.querySelectorAll('[data-icon]').forEach(btn => icon(btn, btn.dataset.icon, this.name + ' ' + btn.title));
+    this.root.querySelectorAll('[data-icon]').forEach(btn => {btn.dataset.label=btn.title; icon(btn);});
     this.get('.external').href = this.url;
     this.get('.login').href = this.url;
     this.get('.reconnect').onclick = () => {
@@ -64,7 +160,7 @@ class Panel {
       // Reload this provider only. Preserve a failed request for a manual retry,
       // but never resubmit anything simply because a user signed in.
       this.frame = null;
-      this.get('.notice span').textContent = '다시 연결 중…';
+      this.get('.notice span').textContent = t('다시 연결 중…');
       this.get('.reconnect').disabled = true;
       this.load();
     };
@@ -90,13 +186,15 @@ class Panel {
   }
   get manual() { return !demo && this.id === 'claude' && !settings.claudeAuto; }
   status(label, kind) {
-    this.get('.status').textContent = label;
+    this.statusLabel=label;
+    this.get('.status').textContent = t(label);
     this.get('.status').dataset.kind = kind;
   }
   showNotice(text, request, retry = false, reconnect = false) {
     this.connectionNotice = reconnect;
     this.last = request;
-    this.get('.notice span').textContent = text;
+    this.noticeLabel=text;
+    this.get('.notice span').textContent = t(text);
     this.get('.login').hidden = this.get('.reconnect').hidden = !reconnect;
     this.get('.reconnect').disabled = false;
     this.get('.retry').hidden = !retry;
@@ -127,7 +225,7 @@ class Panel {
       this.refreshing = false;
       button.disabled = this.get('.reset').disabled = false;
       button.removeAttribute('aria-busy');
-      if (message) toast(this.name+' · '+message);
+      if (message) toast(this.name+' · '+t(message));
     };
     const loaded = () => {
       finish();
@@ -139,7 +237,7 @@ class Panel {
       if (!['ready','draft','streaming'].includes(data)) return finish('잠시 후 다시 시도하세요.');
       const warning = data==='draft' ? '작성 중인 글이나 첨부파일이 사라질 수 있어요.' :
         data==='streaming' ? '작성 중인 답변이 중단될 수 있어요.' : '';
-      if (warning && !confirm(this.name+' · '+warning+' 새로고침할까요?')) {
+      if (warning && !confirm(this.name+' · '+t(warning)+' '+t('새로고침할까요?'))) {
         port1.postMessage('cancel');
         return finish();
       }
@@ -160,13 +258,13 @@ class Panel {
     this.content.replaceChildren();
     this.frame = null;
     this.state = 'loading';
-    $('#newAll').hidden = !$('.panel.active');
+    $('#newAll').hidden = !panels.some(p=>p.root.classList.contains('active'));
     if (demo) this.status('대기 중', 'ok');
     else if (this.manual) this.status('직접 전송', 'manual');
     else this.load();
   }
   load() {
-    if (this.frame || !framesEnabled) return;
+    if (this.root.hidden || this.frame || !framesEnabled) return;
     this.frame = document.createElement('iframe');
     this.frame.title = this.name;
     this.frame.src = this.url;
@@ -187,15 +285,15 @@ class Panel {
       } else this.showNotice(failures.offline);
     }
   }
-  simulate({text, files}) {
+  simulate({text, original, files}) {
     this.content.classList.add('preview-log');
     const bubble = element('div', 'bubble', text);
     for (const file of files) bubble.append(element('small', '', file.name));
     this.content.append(bubble);
-    if (text.trim() === sampleQuestion) {
-      this.content.append(element('b', '', '시연용 가상 답변'), element('p', '', answers[this.id]));
+    if (original.trim() === sampleQuestion) {
+      this.content.append(element('b', '', t('시연용 가상 답변')), element('p', '', answers[this.id]));
     } else {
-      this.content.append(element('b', '', '미리보기 · 외부 전송 없음'));
+      this.content.append(element('b', '', t('미리보기 · 외부 전송 없음')));
     }
     this.content.scrollTop = this.content.scrollHeight;
     this.status('미리보기', 'ok');
@@ -233,13 +331,24 @@ class Panel {
       // in persistent storage, or in a message to a different provider.
       const list = $('#previousList');
       list.value = message.text;
-      if (list.selectedIndex === -1) list.add(new Option('입력 ' + (list.length + 1), message.text, false, true));
+      if (list.selectedIndex === -1) list.add(new Option((settings.language==='en'?'Draft ':'입력 ') + (list.length + 1), message.text, false, true));
       list.hidden = list.length < 2;
       list.onchange();
-      this.get('.previous').hidden = false;
-      this.get('.previous').onclick = () => $('#previousInput').showModal();
+      $('#recoverDraft').hidden = false;
       const ok = $('#previousText').value === message.text;
       this.frame.contentWindow.postMessage({type:'INITIAL_HELD', id:message.id, ok}, this.origin);
+      return;
+    }
+    if (message.type==='UPLOAD_CONFIRMATION' && this.id==='gemini' && this.pending?.posted &&
+        message.id===this.pending.id && this.pending.request.files.length){
+      const job=this.pending;
+      if(message.waiting===true && !job.prompted){
+        job.prompted=true;
+        clearTimeout(job.timer);
+        // The bridge allows up to 90 s for a decision plus upload and send.
+        job.timer=setTimeout(()=>this.finish('unknown'),130000);
+        this.status('동의 대기','busy');
+      }else if(message.waiting===false && job.prompted)this.status('전송 중','busy');
       return;
     }
     if (message.type === 'PANEL_STATE' && ['loading','ready','login','verify'].includes(message.state)) {
@@ -273,12 +382,12 @@ class Panel {
       this.last = job.request;
       this.connection(result);
     } else if (!success) {
-      this.showNotice(failures[result] || failures.unknown, job.request, ['busy','draft','attached'].includes(result));
+      this.showNotice(failures[result] || failures.unknown, job.request, ['busy','draft','attached','upload','consent'].includes(result));
     }
     job.resolve(success);
   }
   async deliver(request) {
-    if (!request || this.pending || this.refreshing) return false;
+    if (this.root.hidden || !request || this.pending || this.refreshing) return false;
     this.closeNotice();
     this.reveal();
     if (demo) return this.simulate(request);
@@ -301,6 +410,7 @@ class Panel {
 
 let framesEnabled = false;
 let frameSetup;
+$('#recoverDraft').onclick = () => $('#previousInput').showModal();
 $('#previousList').onchange = () => { $('#previousText').value = $('#previousList').value; };
 $('#copyPrevious').onclick = async () => {
   const field = $('#previousText');
@@ -310,7 +420,39 @@ $('#copyPrevious').onclick = async () => {
     toast('이전 입력을 복사했어요.');
   } catch { field.select(); }
 };
-providers.forEach((provider, i) => panels.push(new Panel(provider, i)));
+providers.forEach((provider, i) => allPanels.push(new Panel(provider, i)));
+layoutPanels();
+setupPanelDrag();
+function updatePanelLabels() {
+  for(const p of allPanels){
+    for(const btn of p.root.querySelectorAll('[data-icon]')){
+      const label=btn.dataset.icon==='expand' && p.root.classList.contains('wide') ? '나란히 보기' : btn.dataset.label;
+      btn.title=p.name+' '+t(label);
+      btn.setAttribute('aria-label',btn.title);
+    }
+    p.get('.status').textContent=t(p.statusLabel);
+    if(!p.notice.hidden)p.get('.notice span').textContent=t(p.noticeLabel);
+  }
+}
+applyLanguage(settings.language);
+applySettings();
+updatePanelLabels();
+document.addEventListener('labels-updated',updatePanelLabels);
+document.addEventListener('preferences-updated',({detail:old})=>{
+  if(old.off===settings.off && old.order.join()===settings.order.join())return;
+  toggleWide(null);
+  layoutPanels();
+  if(old.off && old.off!==settings.off){
+    const pane=panels.find(p=>p.id===old.off);
+    if(!demo && !pane.manual){
+      if(!pane.frame)pane.load();
+      else {
+        pane.connection('loading');
+        pane.frame.contentWindow.postMessage({type:'CHECK_PANEL'},pane.origin);
+      }
+    } else if(pane.manual) pane.status('직접 전송','manual');
+  }
+});
 if (!demo) {
   window.addEventListener('message', event => {
     const pane = panels.find(p => p.frame && p.frame.contentWindow === event.source && p.origin === event.origin);
@@ -321,9 +463,10 @@ if (!demo) {
     panels.forEach(panel => panel.reset());
   }).catch(() => {
     panels.forEach(panel => panel.status('연결 실패', 'error'));
-    toast('패널을 열 수 없어요. Chrome 버전과 확장 프로그램 권한을 확인하세요.');
+    toast('패널을 열 수 없어요. 브라우저 버전과 확장 프로그램 권한을 확인하세요.');
   });
-  document.addEventListener('preferences-updated', () => {
+  document.addEventListener('preferences-updated', ({detail:old}) => {
+    if(old.claudeAuto===settings.claudeAuto || settings.off==='claude')return;
     const claude = panels.find(p => p.id === 'claude');
     if (claude.manual) {
       claude.status('직접 전송', 'manual');

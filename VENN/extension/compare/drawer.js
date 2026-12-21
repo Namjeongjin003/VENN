@@ -6,7 +6,7 @@
   const drawer = $('#compare');
   const get = selector => $(selector,drawer);
   const start = get('#cxStart'), picker = get('#cxCase'), scroller = get('.cx-scroll');
-  const labels = providers.map(p => p.name);
+  let labels, checks, fields;
   get('#cxExamples').hidden = !demo;
   get('#cxLive').hidden = get('#cxDetails').hidden = demo;
   if (demo) {
@@ -16,20 +16,22 @@
   const messages = {
     FEW:'답변을 두 개 이상 선택해 주세요.',
     EMPTY:'공통 질문과 답변 두 개 이상이 필요합니다.',
-    LONG:'질문은 8,000자, 답변은 각각 20,000자까지 비교할 수 있어요. 직접 수정해 주세요.',
+    LONG:'질문은 8,000자까지 입력할 수 있어요. 답변은 합계 60,000자를 넘으면 핵심 내용을 발췌합니다.',
     PRIVACY:'개인정보나 인증 정보가 의심되어 전송을 차단했어요. 내용을 수정하거나 해당 답변을 제외하세요.',
     BUSY:'이미 분석이 진행 중이에요. 완료 후 다시 시도하세요.',
-    OFFLINE:'로컬 서버를 연결할 수 없어요. start.cmd를 실행하고 서버 창의 확장 프로그램 ID를 확인하세요.',
-    NO_KEY:'API 키가 비어 있어요. server 폴더의 .env에 키를 입력한 뒤 서버를 다시 시작하세요.',
-    KEY:'Gemini API 키와 사용 권한을 확인해 주세요.',
-    CONFIG:'Gemini API가 요청을 거절했어요. 서버의 API 키와 모델 설정을 확인하세요.',
+    OFFLINE:'VENN 공용 서버에 연결할 수 없어요. 인터넷 연결을 확인하고 잠시 후 다시 시도해 주세요.',
+    NO_KEY:'VENN 공용 서버 설정이 누락됐어요. 운영자에게 알려 주세요.',
+    KEY:'Gemini가 운영자 키를 거절했어요. 운영자에게 알려 주세요.',
+    CONFIG:'Gemini가 분석 요청을 거절했어요. 운영자에게 알려 주세요.',
     TIMEOUT:'분석 시간이 초과됐어요. 잠시 후 다시 시도하세요.',
     NETWORK:'Gemini API에 연결하지 못했어요. 네트워크 상태를 확인하세요.',
     UNAVAILABLE:'Gemini 모델이 혼잡하거나 일시적으로 응답할 수 없어요. 잠시 후 다시 시도하세요.',
-    QUOTA:'Gemini API 사용 한도에 도달했어요. 무료 할당량이나 요청 제한을 확인하세요.',
+    QUOTA:'공용 분석 한도에 도달했어요. 잠시 후 또는 한도 갱신 후 시도해 주세요.',
     FORMAT:'분석 결과가 지정된 JSON 형식과 달라 표시할 수 없어요.',
-    INVALID:'입력 내용과 로컬 서버 버전을 확인하세요. 0.3.1 이상 서버를 사용하세요.',
-    PREVIEW:'파일 미리보기에서는 전송하지 않아요. Chrome에 설치한 VENN에서 분석을 시작하세요.'
+    INVALID:'전송할 내용과 VENN 버전을 확인해 주세요.',
+    RATE:'같은 네트워크에서 요청이 몰렸어요. 10초 후 다시 시도해 주세요.',
+    DENIED:'공용 서버가 이 버전을 허용하지 않습니다. 배포용 VENN을 설치해 주세요.',
+    PREVIEW:'파일 미리보기에서는 전송하지 않아요. 설치한 VENN에서 분석을 시작하세요.'
   };
   const graphics = {
     compare:'M3 5h7v14H3z M14 5h7v14h-7z M6 9h1 M6 12h1 M17 9h1 M17 15h1',
@@ -60,48 +62,116 @@
   get('#cxRefresh').prepend(graphic('repeat'));
   get('#cxCopy').prepend(graphic('copy'));
   for (const c of examples) picker.add(new Option(c.name,c.id));
-  const checks = providers.map(({id,name}) => {
-    const label = element('label','cx-check');
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.checked = true;
-    const img = document.createElement('img');
-    img.src = 'assets/'+id+'.svg';
-    img.alt = '';
-    label.append(img,document.createTextNode(name),check);
-    get('#cxChoices').append(label);
-    return check;
-  });
-  const fields = labels.map(name => {
-    const label = element('label','',name);
-    const field = document.createElement('textarea');
-    field.rows = 4;
-    field.autocomplete = 'off';
-    field.spellcheck = false;
-    field.placeholder = name+'의 답변을 여기에 붙여넣으세요';
-    label.append(field);
-    get('#cxInputs').append(label);
-    return field;
-  });
+  function buildSources(){
+    labels=panels.map(p=>p.name);
+    get('#cxChoices').replaceChildren();
+    get('#cxChoices').style.setProperty('--source-count',String(labels.length));
+    get('#cxInputs').replaceChildren();
+    const exampleTag=get('.cx-demo');
+    if(exampleTag)exampleTag.textContent=t('오프라인 예시');
+    checks = panels.map(({id,name}) => {
+      const label = element('label','cx-check');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = true;
+      const img = document.createElement('img');
+      img.src = 'assets/'+id+'.svg';
+      img.alt = '';
+      label.append(img,document.createTextNode(name),check);
+      get('#cxChoices').append(label);
+      return check;
+    });
+    fields = labels.map(name => {
+      const label = element('label','',name);
+      const field = document.createElement('textarea');
+      field.rows = 4;
+      field.autocomplete = 'off';
+      field.spellcheck = false;
+      field.placeholder = settings.language==='en'?'Paste the reply from '+name:name+'의 답변을 여기에 붙여넣으세요';
+      label.append(field);
+      get('#cxInputs').append(label);
+      return field;
+    });
+    fields.forEach((field,i)=>field.oninput = ()=>{
+      dirty = true;
+      get('#cxReadStatus').textContent = t('수정한 내용을 미리보기에서 확인하세요.');
+      const changed = checks[i].checked !== Boolean(field.value.trim());
+      checks[i].checked = !!field.value.trim();
+      preview(changed);
+    });
+    checks.forEach(input => input.onchange = preview);
+  }
   const prompt = get('#cxPrompt');
   const readButton = get('#cxRefresh');
   const details = get('#cxDetails');
+  const maskButton = get('#cxMaskPrivate');
   let request, controller, readingTask, copyText = '', dirty = false;
   let previous = [];
   const selected = () => checks.flatMap((input,i) => input.checked ? [i] : []);
   const current = () => demo ? examples.find(item => item.id === picker.value)
     : {question:prompt.value,answers:fields.map(field=>field.value)};
-  function makeWire(plan) {
-    if (demo) return plan;
+  function makeWire(plan,info) {
+    if (demo) return {...plan,slots:plan.slots.map(i=>providers.findIndex(p=>p.id===panels[i].id))};
     const input = current();
     if (!input.question.trim()) throw Error('EMPTY');
-    return engine.live(input.question,input.answers,plan.slots);
+    return engine.live(input.question,input.answers,plan.slots,info);
+  }
+  function excerptLabel(info) {
+    if (!info.total) return '';
+    const count = n=>n.toLocaleString('en-US');
+    return settings.language==='en'
+      ? 'Key excerpts · '+count(info.total)+' → '+count(info.sent)+' characters'
+      : '핵심 발췌 · '+count(info.total)+'자 → '+count(info.sent)+'자';
   }
   function warn(code) {
+    maskButton.hidden = true;
     get('#cxAlternate').hidden = true;
     get('#cxError').hidden = !code;
-    get('#cxError').textContent = code ? messages[code] || messages.INVALID : '';
+    get('#cxError').textContent = code ? t(messages[code] || messages.INVALID) : '';
+    if (code!=='PRIVACY' || demo) return;
+    const sources = [[t('질문'),prompt],...selected().map(i=>[labels[i],fields[i]])];
+    const findings = [];
+    for (const [label,field] of sources) {
+      const kinds = privateKinds(field.value);
+      if (!kinds.length) continue;
+      findings.push(label+' · '+kinds.map(k=>t(k)).join(', '));
+      maskButton.hidden = false;
+    }
+    if (findings.length) get('#cxError').textContent =
+      t('개인정보 의심')+' — '+findings.join(' / ')+'\n'+
+      t('비교용 사본에서만 감지된 정보를 가립니다.');
   }
+  function privateKinds(value) {
+    const privacy = window.comparisonPrivacy;
+    return [...new Set([...privacy.categories(value),...privacy.categories(engine.clean(value))])];
+  }
+  maskButton.onclick = () => {
+    if (demo || controller || readingTask || maskButton.hidden || !drawer.open) return;
+    const chosen = [prompt,...selected().map(i=>fields[i])];
+    let changed = false;
+    for (const field of chosen) {
+      const privacy = window.comparisonPrivacy;
+      let masked = privacy.mask(field.value);
+      // The final payload is also checked after provider names are removed.
+      const cleaned = engine.clean(masked);
+      if (cleaned!==masked && privacy([cleaned])) masked = privacy.mask(cleaned);
+      if (masked===field.value) continue;
+      field.value = masked;
+      changed = true;
+    }
+    if (!changed) {
+      get('#cxError').textContent = t('내용을 수정하거나 해당 답변을 제외하세요.');
+      maskButton.hidden = true;
+      return;
+    }
+    dirty = true;
+    preview();
+    get('#cxReadStatus').textContent = t('수정한 내용을 미리보기에서 확인하세요.');
+    if (!start.disabled) {
+      get('#cxInfo').textContent = t('감지된 개인정보를 가렸어요. 미리보기를 확인하세요.');
+      get('.cx-preview').scrollIntoView({block:'start'});
+    }
+  };
   function phase(name) {
     get('#cxSetup').hidden = start.hidden = name !== 'setup';
     get('#cxBusy').hidden = name !== 'busy';
@@ -112,22 +182,29 @@
   }
   function preview(shuffle = true) {
     warn();
+    get('#cxInfo').textContent = '';
     start.disabled = true;
     const original = current().question;
-    get('#cxOriginal').textContent = original.trim() || '먼저 공통 입력창에서 질문을 보내세요.';
+    get('#cxOriginal').textContent = original.trim() || t('먼저 공통 입력창에서 질문을 보내세요.');
     if (!demo) checks.forEach((check,i)=>{
       check.disabled = !fields[i].value.trim();
       if (check.disabled) check.checked = false;
     });
     const chosen = selected();
-    get('#cxCount').textContent = chosen.length+' / 3 선택';
+    get('#cxCount').textContent = chosen.length+' / '+labels.length+(settings.language==='en'?' selected':' 선택');
     get('#cxQuestion').textContent = '';
     get('#cxAnswers').replaceChildren();
+    get('#cxExcerpt').hidden = true;
+    get('#cxExcerpt').textContent = '';
     get('.cx-preview').hidden = true;
     if (readingTask || (!demo && !chosen.length && !dirty)) return;
     try {
       const next = shuffle || !request ? engine.plan(demo ? picker.value : 'live',chosen,previous) : request;
-      const data = engine.prepare(makeWire(next));
+      const info = {};
+      const wire = makeWire(next,info);
+      const data = demo ? engine.prepare(wire) : wire.live;
+      get('#cxExcerpt').textContent = excerptLabel(info);
+      get('#cxExcerpt').hidden = !info.total;
       get('.cx-preview').hidden = false;
       get('#cxQuestion').textContent = data.question;
       for (const [id,body] of Object.entries(data.answers)) {
@@ -151,6 +228,8 @@
     details.open = false;
     get('#cxOriginal').textContent = get('#cxReadStatus').textContent = get('#cxQuestion').textContent = '';
     get('#cxAnswers').replaceChildren();
+    get('#cxExcerpt').hidden = true;
+    get('#cxExcerpt').textContent = '';
     get('#cxReport').replaceChildren();
     copyText = '';
     get('#cxDetails').inert = false;
@@ -158,7 +237,7 @@
   }
   async function readCurrent() {
     if (demo || controller || readingTask || !drawer.open) return;
-    if (dirty && !confirm('직접 수정한 내용을 지우고 현재 답변을 다시 읽을까요?')) return;
+    if (dirty && !confirm(t('직접 수정한 내용을 지우고 현재 답변을 다시 읽을까요?'))) return;
     resetLive();
     const latest = comparisonTurn.latest;
     prompt.value = latest?.text || '';
@@ -166,7 +245,7 @@
     const task = readingTask = new AbortController();
     readButton.disabled = true;
     details.inert = true;
-    status.textContent = '현재 답변 확인 중…';
+    status.textContent = t('현재 답변 확인 중…');
     preview();
     const snapshot = await comparisonTurn.read(panels,task.signal).catch(()=>({answers:[]}));
     if (readingTask !== task || !drawer.open) return;
@@ -180,53 +259,47 @@
       const reply = turns[i];
       field.value = reply?.answer || '';
       checks[i].checked = !!field.value;
-      if (!field.value) unavailable.push(labels[i]+' · '+(states[reply?.state] || '답변 미확인'));
+      if (!field.value) unavailable.push(labels[i]+' · '+t(states[reply?.state] || '답변 미확인'));
     });
-    status.textContent = snapshot.different ? '같은 질문을 찾지 못했어요. 두 곳 이상에서 같은 대화를 열거나 직접 붙여넣으세요.' :
-      !prompt.value ? '직접 붙여넣어 비교할 수도 있습니다.' :
-      unavailable.length ? unavailable.join('  /  ') : '세 답변을 확인했어요.';
-    if (prompt.value && unavailable.length) status.textContent += '  답변이 끝나면 다시 읽거나 직접 붙여넣으세요.';
+    status.textContent = snapshot.different ? t('같은 질문을 찾지 못했어요. 두 곳 이상에서 같은 대화를 열거나 직접 붙여넣으세요.') :
+      !prompt.value ? t('직접 붙여넣어 비교할 수도 있습니다.') :
+      unavailable.length ? unavailable.join('  /  ') : t(labels.length===2?'두 답변을 확인했어요.':'세 답변을 확인했어요.');
+    if (prompt.value && unavailable.length) status.textContent += '  '+t('답변이 끝나면 다시 읽거나 직접 붙여넣으세요.');
     preview();
   }
-  fields.forEach((field,i)=>field.oninput = ()=>{
-    dirty = true;
-    get('#cxReadStatus').textContent = '수정한 내용을 미리보기에서 확인하세요.';
-    const changed = checks[i].checked !== Boolean(field.value.trim());
-    checks[i].checked = !!field.value.trim();
-    preview(changed);
-  });
   prompt.oninput = ()=>{dirty = true; preview(false);};
   readButton.onclick = readCurrent;
   const titles = {common:'공통 의견',unique:'고유 의견',conflicts:'상충 정보',verify:'추가 검증 필요',summary:'종합 답변'};
-  function report(data,model) {
+  function report(data,model,info) {
     const container = get('#cxReport');
     const question = current().question;
-    const label = demo ? '가상 답변 비교' : '답변 비교';
+    const label = t(demo ? '가상 답변 비교' : '답변 비교')+(info.total?' · '+excerptLabel(info):'');
     container.replaceChildren(element('h3','cx-report-title',question),
       element('div','cx-sub',label+'  ·  '+data.columns.join(' · ')+'  /  '+model));
     const lines = [label,question,data.columns.join(' / '),model];
-    for (const [key,title] of Object.entries(titles)) {
+    for (const [key,originalTitle] of Object.entries(titles)) {
+      const title=t(originalTitle);
       const card = element('section','cx-card cx-'+key);
       const header = element('h4','',title);
       header.prepend(graphic(key));
       card.append(header);
       lines.push('',title);
       if (!data[key].length) {
-        const none = '해당 항목 없음';
+        const none = t('해당 항목 없음');
         card.append(element('p','cx-sub',none));
         lines.push(none);
       } else if (key === 'conflicts') {
         const wrap = element('div','cx-table');
         const table = document.createElement('table');
         const tr = table.createTHead().insertRow();
-        const fields = ['비교 항목',...data.columns];
+        const fields = [t('비교 항목'),...data.columns];
         for (const text of fields) tr.append(element('th','',text));
         lines.push(fields.join(' | '));
         const tbody = table.createTBody();
         for (const {topic,values} of data.conflicts) {
           const row = tbody.insertRow();
           row.append(element('th','',topic));
-          for (const val of values) row.append(element('td',val === '미언급' ? 'cx-sub' : '',val));
+          for (const val of values) row.append(element('td',val === '미언급' ? 'cx-sub' : '',val==='미언급'?t(val):val));
           lines.push([topic,...values].join(' | '));
         }
         wrap.append(table);
@@ -259,12 +332,13 @@
     try {
       if (again) request = engine.plan('live',selected(),previous);
       if (!request) throw Error('FEW');
-      const wire = makeWire(request);
+      const info = {};
+      const wire = makeWire(request,info);
       previous = request.slots;
       phase('busy');
       let response;
       try {
-        response = await fetch('http://127.0.0.1:43117/compare',{
+        response = await fetch('https://venn-api.namjeongjin003.workers.dev/compare',{
           method:'POST', credentials:'omit', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
           headers:{'Content-Type':'application/json'},body:JSON.stringify(alternate ? {...wire,alternate:true} : wire),signal:task.signal
         });
@@ -278,13 +352,13 @@
       if (body?.result && Object.hasOwn(body.result,'questions')) throw Error('INVALID');
       const result = engine.restore(body?.result,request.slots,labels);
       if (task !== controller || !drawer.open) return;
-      report(result,body.model || 'Gemini');
+      report(result,body.model || 'Gemini',info);
       phase('report');
     } catch (err) {
       if (task !== controller || !drawer.open) return;
       phase(again ? 'report' : 'setup');
       if (!again) preview();
-      else get('#cxInfo').textContent = '이전 분석 결과를 유지했어요.';
+      else get('#cxInfo').textContent = t('이전 분석 결과를 유지했어요.');
       warn(task.signal.aborted ? 'TIMEOUT' : err.message);
       if (canSwitch && !task.signal.aborted) get('#cxAlternate').hidden = false;
     } finally {
@@ -294,7 +368,8 @@
   }
   function setup() { phase('setup'); preview(); }
   picker.onchange = preview;
-  checks.forEach(input => input.onchange = preview);
+  buildSources();
+  document.addEventListener('preferences-updated',buildSources);
   $('#compareOpen').onclick = () => {
     if (panels.some(p=>p.refreshing)) return toast('새로고침이 끝나면 비교하세요.');
     if (sending || panels.some(p=>p.pending)) return toast('질문 전송이 끝난 뒤 비교하세요.');
@@ -317,14 +392,14 @@
   get('#cxCopy').onclick = async () => {
     try {
       await navigator.clipboard.writeText(copyText);
-      get('#cxInfo').textContent = '전체 결과를 복사했어요.';
+      get('#cxInfo').textContent = t('전체 결과를 복사했어요.');
     } catch {
       const range = document.createRange();
       range.selectNodeContents(get('#cxReport'));
       const selection = getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
-      get('#cxInfo').textContent = '선택한 결과를 Ctrl+C로 복사하세요.';
+      get('#cxInfo').textContent = t('선택한 결과를 Ctrl+C로 복사하세요.');
     }
   };
 })();

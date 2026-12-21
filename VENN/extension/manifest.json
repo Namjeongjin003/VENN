@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VENN",
-  "version": "0.3.4",
+  "version": "0.3.20",
   "minimum_chrome_version": "145",
   "description": "한 번의 전송으로 ChatGPT, Gemini, Claude에 같은 질문과 파일을 보내고 답변을 나란히 봅니다.",
   "action": {
@@ -19,29 +19,47 @@
     "48": "assets/icon48.png",
     "128": "assets/icon128.png"
   },
-  "background": { "service_worker": "background.js" },
-  "permissions": ["declarativeNetRequestWithHostAccess"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "declarativeNetRequestWithHostAccess"
+  ],
   "host_permissions": [
     "https://chatgpt.com/*",
     "https://gemini.google.com/*",
-    "https://claude.ai/*"
+    "https://claude.ai/*",
+    "https://venn-api.namjeongjin003.workers.dev/*"
   ],
-  "content_scripts": [{
-    "matches": ["https://claude.ai/*"],
-    "js": ["claude-banner.js"],
-    "run_at": "document_start",
-    "all_frames": true
-  }, {
-    "matches": [
-      "https://chatgpt.com/*",
-      "https://gemini.google.com/*",
-      "https://claude.ai/*"
-    ],
-    "js": ["vendor/chatgpt-composer.js", "vendor/attachments.js", "compare/turn.js", "bridge.js"],
-    "run_at": "document_end",
-    "all_frames": true
-  }],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://claude.ai/*"
+      ],
+      "js": [
+        "claude-banner.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://gemini.google.com/*",
+        "https://claude.ai/*"
+      ],
+      "js": [
+        "vendor/chatgpt-composer.js",
+        "vendor/attachments.js",
+        "compare/turn.js",
+        "bridge.js"
+      ],
+      "run_at": "document_end",
+      "all_frames": true
+    }
+  ],
   "content_security_policy": {
-    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; connect-src 'self' http://127.0.0.1:43117; frame-src https://chatgpt.com https://gemini.google.com https://claude.ai; base-uri 'none'; form-action 'none'"
-  }
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; connect-src 'self' https://venn-api.namjeongjin003.workers.dev; frame-src https://chatgpt.com https://gemini.google.com https://claude.ai; base-uri 'none'; form-action 'none'"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5cLe6xSnsCg7iIAAvpQRdvYBTx0iteGOgS+jKorybctoC0SaMN7ozcxdoCLFuZLSy2KFTCwnl7u092M3ID5Ctj3Qe0bd+ahN71vcqGTwndPpOvPd7H1QpjPkJ4A6S+mGwA6SG1yo5FZUpceTx0cnD5QlyKTnEUV9lXwWOOIraQq89Ncr0IjesPamNR3J+W+iLjKbNx8EUDNjbZj5Cv7QET8M+VOFYjPU5jy8IYWsIu7+sVSHqE//Ho9cUCg/MLnvnBp20a4OAYcpPTfDvCBawn8uaySUHuUb2nyhVP35NwmD+ntc+g7zw1DxHQwG20qAlTZg+ub+DuRXvAofQwirYQIDAQAB"
 }

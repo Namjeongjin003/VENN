@@ -33,7 +33,7 @@
           if (!hash && data?.state==='prompt' && typeof data.prompt==='string' && data.prompt.trim() && data.prompt.length<=8000) {
             return finish({state:'prompt',prompt:data.prompt});
           }
-          if (data?.state==='ready' && typeof data.answer==='string' && data.answer.trim() && data.answer.length<=20000) {
+          if (data?.state==='ready' && typeof data.answer==='string' && data.answer.trim()) {
             finish({state:'ready',answer:data.answer});
           } else finish({state:['busy','mismatch','long'].includes(data?.state) ? data.state : 'missing'});
         };
@@ -176,7 +176,7 @@
     if (!msg.hash) return {state:'prompt',prompt:question};
     if (heading?.question && await digest(heading.question) === msg.hash) {
       const answer = heading.body();
-      if (answer) return answer.length>20000 ? {state:'long'} : {state:'ready',answer};
+      if (answer) return {state:'ready',answer};
     }
     if (!user) return {state:'missing'};
     const direct = contents(user,profile.prompt);
@@ -195,7 +195,6 @@
     if (nodes.some(el=>el.closest('[aria-busy=true],[data-is-streaming=true],.result-streaming') ||
         el.querySelector('[aria-busy=true],[data-is-streaming=true],.result-streaming'))) return {state:'busy'};
     const answer = trimSiteText(nodes.map(n=>contents(n,profile.body)).filter(Boolean).join('\n\n'));
-    if (answer.length > 20000) return {state:'long'};
     if (!answer || !user.isConnected || user !== lastUser()) return {state:'missing'};
     return {state:'ready',answer};
   }
