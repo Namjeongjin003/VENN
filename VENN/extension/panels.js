@@ -24,6 +24,8 @@ const failures = {
   draft: '작성 중인 글을 남겨 뒀어요. 입력창을 비운 뒤 다시 전송하세요.',
   attached: '이미 첨부된 파일이 있어요. 파일을 확인한 뒤 다시 전송하세요.',
   upload: '첨부를 확인하세요. 자동 전송을 멈췄어요.',
+  unsupported: '이 입력창에 첨부할 수 없는 파일이 있어요. 형식을 확인하세요.',
+  rejected: '사이트가 첨부를 거절했어요. 파일 형식과 용량, 사용 한도를 확인하세요.',
   consent: 'Gemini의 첫 업로드 안내를 확인한 뒤 첨부 상태를 확인하세요.',
   edited: '입력 내용을 확인하고 직접 보내세요.',
   button: '입력창에서 직접 보내세요.',
@@ -346,7 +348,7 @@ class Panel {
         job.prompted=true;
         clearTimeout(job.timer);
         // The bridge allows up to 90 s for a decision plus upload and send.
-        job.timer=setTimeout(()=>this.finish('unknown'),130000);
+        job.timer=setTimeout(()=>this.finish('unknown'),170000);
         this.status('동의 대기','busy');
       }else if(message.waiting===false && job.prompted)this.status('전송 중','busy');
       return;
@@ -363,7 +365,7 @@ class Panel {
     if (!job || job.posted || this.state !== 'ready' || this.manual) return;
     job.posted = true;
     clearTimeout(job.timer);
-    job.timer = setTimeout(() => this.finish('unknown'), 48000);
+    job.timer = setTimeout(() => this.finish('unknown'), job.request.files.length ? 85000 : 48000);
     // Panelize message contract. Never deliver to an unexpected redirect origin.
     this.frame.contentWindow.postMessage({ type: 'INJECT_TEXT', id: job.id,
       text: job.request.text, files: job.request.files, turn: job.request.turn }, this.origin);
@@ -382,7 +384,7 @@ class Panel {
       this.last = job.request;
       this.connection(result);
     } else if (!success) {
-      this.showNotice(failures[result] || failures.unknown, job.request, ['busy','draft','attached','upload','consent'].includes(result));
+      this.showNotice(failures[result] || failures.unknown, job.request, ['busy','draft','attached','upload','consent','unsupported','rejected'].includes(result));
     }
     job.resolve(success);
   }

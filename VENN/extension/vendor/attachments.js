@@ -2,10 +2,10 @@
 const Attachments = (() => {
 'use strict';
 const MAX_IMAGE_SIZE = 20 * 1024 * 1024; // 20 MB per image
-const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024; // 10 MB per document
+const MAX_DOCUMENT_SIZE = 25 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_SIZE = 25 * 1024 * 1024; // 25 MB combined
 const MAX_ATTACHMENT_COUNT = 10;
-const MAX_DOCUMENT_COUNT = 5;
+const MAX_DOCUMENT_COUNT = MAX_ATTACHMENT_COUNT;
 
 const IMAGE_MIME_BY_EXTENSION = Object.freeze({
   '.png': 'image/png',
@@ -14,40 +14,105 @@ const IMAGE_MIME_BY_EXTENSION = Object.freeze({
   '.gif': 'image/gif',
   '.webp': 'image/webp',
   '.bmp': 'image/bmp',
-  '.avif': 'image/avif'
+  '.avif': 'image/avif', '.jfif':'image/jpeg', '.jpe':'image/jpeg',
+  '.heic':'image/heic', '.heif':'image/heif', '.tif':'image/tiff',
+  '.tiff':'image/tiff', '.ico':'image/x-icon', '.apng':'image/apng'
 });
 
+// Treat SVG as a source file. VENN never inserts its markup into the page.
 const BLOCKED_IMAGE_MIMES = new Set(['image/svg+xml']);
 const BLOCKED_EXTENSIONS = new Set([
-  '.svg',
-  '.html',
-  '.htm',
-  '.xhtml',
-  '.js',
-  '.mjs',
-  '.cjs',
-  '.ts',
   '.exe',
+  '.msi',
+  '.dll',
+  '.com',
+  '.scr',
+  '.lnk',
   '.dmg',
   '.app',
-  '.sh',
   '.bat',
   '.cmd',
-  '.zip',
   '.tar',
   '.gz',
   '.rar',
-  '.7z',
-  '.doc',
-  '.xls',
-  '.ppt'
+  '.7z'
 ]);
 
+// Accept original files only. Never run source, render markup or unzip an archive.
+// The target site's file picker is checked separately before dispatch.
+const extraTypes = {};
+const zipHeader = [0x50,0x4b,0x03,0x04];
+const oleHeader = [0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1];
+function register(suffixes,mimeType,signature=null,aliases=[]) {
+  const isPlainText=signature===null;
+  const allowedMimes=Object.freeze([mimeType,'','application/octet-stream',...aliases,
+    ...(isPlainText?['text/plain']:[]),
+    ...(signature===zipHeader?['application/zip','application/x-zip-compressed']:[])]);
+  for (const suffix of suffixes.split(' ')) {
+    const ext='.'+suffix;
+    extraTypes[ext]=Object.freeze({ext,mimeType,allowedMimes,isPlainText,
+      badge:suffix.toUpperCase(),badgeTone:'text',magicBytes:signature?Object.freeze(signature):null});
+  }
+}
+register('doc dot','application/msword',oleHeader,['application/vnd.ms-word']);
+register('xls','application/vnd.ms-excel',oleHeader,['application/msexcel']);
+register('ppt','application/vnd.ms-powerpoint',oleHeader,['application/mspowerpoint']);
+register('hwp','application/x-hwp',oleHeader,['application/haansofthwp','application/vnd.hancom.hwp','application/hwp']);
+register('hwpx','application/vnd.hancom.hwpx',zipHeader,['application/haansofthwpx','application/x-hwpx','application/hwp+zip','application/hwp','application/hwpx']);
+register('xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',zipHeader);
+register('pptx','application/vnd.openxmlformats-officedocument.presentationml.presentation',zipHeader);
+register('dotx','application/vnd.openxmlformats-officedocument.wordprocessingml.template',zipHeader);
+register('ppsx','application/vnd.openxmlformats-officedocument.presentationml.slideshow',zipHeader);
+register('odt','application/vnd.oasis.opendocument.text',zipHeader);
+register('pages','application/vnd.apple.pages',zipHeader,['application/x-iwork-pages-sffpages']);
+register('numbers','application/vnd.apple.numbers',zipHeader,['application/x-iwork-numbers-sffnumbers']);
+register('key','application/vnd.apple.keynote',zipHeader,['application/x-iwork-keynote-sffkey','application/vnd.apple.keynote.13']);
+register('ods','application/vnd.oasis.opendocument.spreadsheet',zipHeader);
+register('odp','application/vnd.oasis.opendocument.presentation',zipHeader);
+register('epub','application/epub+zip',zipHeader);
+register('zip','application/zip',zipHeader,['application/x-zip']);
+register('rtf','application/rtf',[123,92,114,116,102],['text/rtf']);
+register('eml','message/rfc822',null,['application/eml']);
+register('html htm','text/html');
+register('xhtml','application/xhtml+xml');
+register('svg','image/svg+xml',null,['application/xml','text/xml']);
+register('css','text/css');
+register('js mjs cjs jsx','text/javascript',null,['application/javascript','application/x-javascript','text/jsx']);
+register('ts tsx','text/typescript',null,['application/typescript','video/mp2t','text/tsx']);
+register('py pyw','text/x-python',null,['application/x-python','application/x-python-code']);
+register('ipynb','application/x-ipynb+json',null,['application/json']);
+register('jsonl ndjson','application/x-ndjson',null,['application/json','application/jsonl']);
+register('json5','application/json5',null,['application/json']);
+register('sql','application/sql',null,['text/x-sql']);
+register('tex','application/x-tex',null,['text/x-tex']);
+register('ics','text/calendar');
+register('vcf vcard','text/vcard',null,['text/x-vcard']);
+register('srt','application/x-subrip');
+register('vtt','text/vtt');
+register('text ascii rst adoc org rmd bib diff patch map ini cfg conf config properties toml graphql gql scss sass less vue svelte c cc cpp cxx h hh hpp hxx cs java kt kts swift go rs rb php pl lua r m mm scala dart sh zsh bash ps1 asm groovy gradle ex exs erl hs jl clj fs f90 pas proto mdx','text/plain');
+register('mp3 mpga','audio/mpeg',[],['audio/mp3','audio/x-mp3']);
+register('wav','audio/wav',[82,73,70,70],['audio/x-wav','audio/wave']);
+register('flac','audio/flac',[102,76,97,67],['audio/x-flac']);
+register('m4a','audio/mp4',[],['audio/m4a','audio/x-m4a','video/mp4']);
+register('aac','audio/aac',[],['audio/x-aac']);
+register('ogg oga opus','audio/ogg',[79,103,103,83],['application/ogg','audio/opus']);
+register('pcm','audio/pcm',[]);
+register('weba','audio/webm',[26,69,223,163]);
+register('webm','video/webm',[26,69,223,163],['audio/webm']);
+register('mp4 m4v','video/mp4',[],['audio/mp4','video/x-m4v']);
+register('mov','video/quicktime',[]);
+register('avi','video/x-msvideo',[82,73,70,70],['video/avi']);
+register('mkv','video/x-matroska',[26,69,223,163]);
+register('mpg mpeg','video/mpeg',[],['audio/mpeg']);
+register('wmv','video/x-ms-wmv',[]);
+register('3gp','video/3gpp',[],['audio/3gpp']);
+
 const DOCUMENT_TYPE_REGISTRY = Object.freeze({
+  ...extraTypes,
   '.pdf': Object.freeze({
     ext: '.pdf',
     mimeType: 'application/pdf',
-    allowedMimes: Object.freeze(['application/pdf', '', 'application/octet-stream']),
+    allowedMimes: Object.freeze(['application/pdf', 'application/x-pdf', '', 'application/octet-stream']),
     isPlainText: false,
     badge: 'PDF',
     badgeTone: 'pdf',
@@ -187,6 +252,7 @@ const SUPPORTED_PLAIN_TEXT_EXTENSIONS = Object.freeze(
 
 const UNIFIED_FILE_INPUT_ACCEPT = [
   'image/*',
+  ...Object.keys(IMAGE_MIME_BY_EXTENSION),
   ...SUPPORTED_DOCUMENT_EXTENSIONS
 ].join(',');
 
@@ -318,21 +384,23 @@ function classifyAttachmentCandidate(file) {
   const ext = getFileExtension(name);
   const rawMime = normalizeMimeType(file.type || '');
 
-  if (BLOCKED_EXTENSIONS.has(ext) || BLOCKED_IMAGE_MIMES.has(rawMime)) {
+  if (BLOCKED_EXTENSIONS.has(ext) || (BLOCKED_IMAGE_MIMES.has(rawMime) && ext!=='.svg')) {
     return { ok: false, errorCode: 'unsupported-type', ext, mimeType: rawMime };
   }
 
   // Supported document by extension
   if (ext && Object.prototype.hasOwnProperty.call(DOCUMENT_TYPE_REGISTRY, ext)) {
     const spec = DOCUMENT_TYPE_REGISTRY[ext];
-    if (!spec.allowedMimes.includes(rawMime)) {
+    const textSource=spec.isPlainText && (rawMime==='application/octet-stream' ||
+      rawMime.startsWith('text/') || (spec.mimeType==='text/plain' && /^application\/(?:x-|toml|json|xml|graphql)/.test(rawMime)));
+    if (!spec.allowedMimes.includes(rawMime) && !textSource) {
       return { ok: false, errorCode: 'unsupported-type', ext, mimeType: rawMime };
     }
     return {
       ok: true,
       kind: 'document',
       ext: spec.ext,
-      mimeType: spec.mimeType,
+      mimeType: /^(audio|video)\//.test(rawMime) && /^(audio|video)\//.test(spec.mimeType) ? rawMime : spec.mimeType,
       isPlainText: spec.isPlainText,
       badge: spec.badge,
       badgeTone: spec.badgeTone,
@@ -341,7 +409,7 @@ function classifyAttachmentCandidate(file) {
   }
 
   // Supported image by MIME or extension (with empty/octet-stream MIME fallback)
-  if (rawMime.startsWith('image/')) {
+  if (rawMime.startsWith('image/') && (!ext || Object.hasOwn(IMAGE_MIME_BY_EXTENSION,ext))) {
     return {
       ok: true,
       kind: 'image',
@@ -427,11 +495,12 @@ function validateAttachmentBytes(inputBytes, classification) {
         ? new Uint8Array(inputBytes.buffer, inputBytes.byteOffset, inputBytes.byteLength)
         : null;
 
-  if (!view) {
+  if (!view || !view.length || (view[0]===77 && view[1]===90 && view[2]===144) ||
+      (view[0]===127 && view[1]===69 && view[2]===76 && view[3]===70)) {
     return { ok: false, errorCode: 'invalid-file-content' };
   }
 
-  if (Array.isArray(classification.magicBytes) || Object.isFrozen(classification.magicBytes)) {
+  if (Array.isArray(classification.magicBytes)) {
     const magic = classification.magicBytes;
     if (magic && magic.length > 0) {
       if (view.byteLength < magic.length) {
@@ -447,18 +516,9 @@ function validateAttachmentBytes(inputBytes, classification) {
   }
 
   if (classification.isPlainText) {
-    // Reject binary files masquerading as text (NUL byte probe in first 8 KB and full scan up to 64 KB)
-    const probeLen = Math.min(view.byteLength, 65536);
-    for (let i = 0; i < probeLen; i += 1) {
-      if (view[i] === 0x00) {
-        return { ok: false, errorCode: 'invalid-file-content' };
-      }
-    }
-    try {
-      const decoder = new TextDecoder('utf-8', { fatal: false });
-      const textContent = decoder.decode(view);
-      return { ok: true, textContent };
-    } catch {
+    // Preserve Korean legacy encodings; no text conversion is needed for upload.
+    const utf16=(view[0]===255 && view[1]===254)||(view[0]===254 && view[1]===255);
+    if (!utf16 && view.includes(0)) {
       return { ok: false, errorCode: 'invalid-file-content' };
     }
   }
@@ -680,7 +740,7 @@ function matchesInputAccept(inputOrAccept, fileOrMeta) {
   }
 
   for (const token of tokens) {
-    if (token === '*/*') {
+    if (token === '*/*' || token === '*' || token === '.*') {
       return true;
     }
     if (token.startsWith('.')) {

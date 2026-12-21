@@ -39,8 +39,8 @@ $('#sample').onclick = () => {
 
 const fileErrors = {
   'max-count': '최대 10개까지 첨부할 수 있어요.',
-  'max-document-count': '문서는 5개까지 첨부할 수 있어요.',
-  'document-too-large': '문서는 10MB 이하만 가능해요.',
+  'max-document-count': '최대 10개까지 첨부할 수 있어요.',
+  'document-too-large': '파일은 25MB 이하만 가능해요.',
   'image-too-large': '이미지는 20MB 이하만 가능해요.',
   'total-size-exceeded': '전체 첨부 용량은 25MB까지예요.',
   'invalid-file-content': '파일 내용을 확인해 주세요.'
@@ -58,7 +58,7 @@ async function addFiles(selected) {
       }
       // A disk-backed File can lose its read grant when a cross-origin
       // composer is remounted. Share a bounded in-memory snapshot instead.
-      const bytes=await file.arrayBuffer();
+      const bytes=checked.bytes || await file.arrayBuffer();
       files.push(new File([bytes],file.name,{type:checked.mimeType || file.type,lastModified:file.lastModified}));
     }
   } catch { toast('파일을 읽을 수 없어요. 다시 선택해 주세요.'); }

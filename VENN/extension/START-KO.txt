@@ -1,4 +1,4 @@
-VENN 0.3.20  |  Chrome 또는 Microsoft Edge 145 이상
+VENN 0.3.21  |  Chrome 또는 Microsoft Edge 145 이상
 
 1. ZIP을 폴더에 모두 풀어 주세요. 사용 중에는 그 폴더를 유지하세요.
 2. Edge 주소창에는 edge://extensions 를, Chrome 주소창에는 chrome://extensions 를 입력하세요.
@@ -75,3 +75,22 @@ VENN 0.3.20  |  Chrome 또는 Microsoft Edge 145 이상
 · Claude 웹 자동 전송은 Anthropic이 별도로 허용한 경우에만 사용하세요.
   허용이 없다면 첫 전송 전에 ‘설정 → Claude 동시 전송’을 끄고 직접 보내세요.
   https://www.anthropic.com/legal/consumer-terms
+
+첨부파일 선택 가능 형식 157개
+
+한 번에 최대 10개, 합계 25MB까지입니다. 일반 이미지는 한 장당 20MB까지입니다.
+각 사이트가 지원하는 형식과 계정 한도는 다릅니다. 첨부에 실패한 패널에서는 전송을 멈춥니다.
+
+이미지  ·  png jpg jpeg jfif jpe gif webp bmp avif heic heif tif tiff ico apng
+문서·전자책  ·  pdf doc docx dot dotx hwp hwpx odt pages rtf epub
+표·스프레드시트  ·  csv tsv xls xlsx ods numbers
+프레젠테이션  ·  ppt pptx ppsx odp key
+일반 텍스트·문서 원본  ·  txt text ascii md markdown mdx log rst adoc org rmd tex bib
+데이터·쿼리  ·  json jsonl ndjson json5 yaml yml xml sql graphql gql ipynb proto
+웹·그래픽 원본  ·  html htm xhtml svg css scss sass less js mjs cjs jsx ts tsx vue svelte
+프로그래밍·스크립트  ·  py pyw c cc cpp cxx h hh hpp hxx cs java kt kts swift go rs rb php pl lua r m mm scala dart sh zsh bash ps1 asm groovy gradle ex exs erl hs jl clj fs f90 pas
+설정·변경 기록  ·  ini cfg conf config properties toml diff patch map
+메일·일정·연락처·자막  ·  eml ics vcf vcard srt vtt
+오디오  ·  mp3 mpga wav flac m4a aac ogg oga opus pcm weba
+영상·미디어  ·  mp4 m4v webm mov avi mkv mpg mpeg wmv 3gp
+압축  ·  zip

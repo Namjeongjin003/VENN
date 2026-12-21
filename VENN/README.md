@@ -1,4 +1,4 @@
-# VENN v0.3.20
+# VENN v0.3.21
 
 Chrome·Edge에서 ChatGPT, Gemini, Claude에 같은 질문을 보내고 실제 답변을 비교하는 Panelize 기반 확장 프로그램입니다.
 
@@ -65,7 +65,7 @@ Chrome·Edge에서 ChatGPT, Gemini, Claude에 같은 질문을 보내고 실제 
 | `extension/language.js` | 메뉴 언어(한국어·영어) 전환 |
 | `tests/` | Chrome에서 재현하는 미리보기, 확장 연동, 공개 페이지 확인 테스트 |
 
-아래 테스트는 v0.3.4 기준으로 Chrome 158 임시 프로필에서 확인한 기록입니다. v0.3.20에서는 다시 실행하지 않았습니다. 테스트를 다시 실행하려면 Node.js와 Playwright, Chrome이 필요합니다. 사용자는 Chrome 또는 Edge만으로 채팅과 분석을 모두 사용할 수 있습니다.
+아래 테스트는 v0.3.4 기준으로 Chrome 158 임시 프로필에서 확인한 기록입니다. v0.3.21에서는 다시 실행하지 않았습니다. 테스트를 다시 실행하려면 Node.js와 Playwright, Chrome이 필요합니다. 사용자는 Chrome 또는 Edge만으로 채팅과 분석을 모두 사용할 수 있습니다.
 
 | 실행 | 확인한 범위 |
 | --- | --- |
