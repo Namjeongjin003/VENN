@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="compare/drawer.css">
   <script src="vendor/attachments.js" defer></script>
+  <script src="language.js" defer></script>
   <script src="ui.js" defer></script>
   <script src="compare/turn.js" defer></script>
   <script src="panels.js" defer></script>
@@ -34,6 +35,7 @@
     <button id="preview" hidden title="미리보기 안내">미리보기</button>
     <div class="grow"></div>
     <button id="newAll" class="icon" data-icon="new" title="모두 새 대화" hidden></button>
+    <button id="popup" class="icon" data-icon="popup" title="팝업으로 열기" aria-pressed="false"></button>
     <button id="settings" class="icon" data-icon="settings" title="설정"></button>
   </header>
   <main id="panels" aria-label="AI 대화창"></main>
@@ -43,22 +45,21 @@
       <div class="input-row">
         <input id="upload" type="file" multiple hidden>
         <button type="button" class="icon" id="clip" data-icon="clip" title="파일 첨부"></button>
-        <button type="button" class="icon" id="library" data-icon="book" title="프롬프트 저장소"></button>
+        <button type="button" class="icon" id="library" data-icon="bookmark" title="프롬프트 저장소"></button>
         <span class="divider"></span>
-        <textarea id="question" aria-label="공통 질문" rows="1" placeholder="세 AI에게 동시에 물어보세요" autofocus></textarea>
-        <button id="compareOpen" type="button" title="최근 공통 질문의 답변 비교하기">답변 비교하기</button>
+        <textarea id="question" aria-label="공통 질문" rows="1" placeholder="AI에게 동시에 물어보세요." autofocus></textarea>
         <button class="icon" id="send" type="submit" data-icon="send" title="동시에 전송" disabled></button>
       </div>
     </form>
+    <button id="compareOpen" type="button" title="최근 공통 질문의 답변 비교하기" aria-label="답변 비교하기" aria-haspopup="dialog" aria-controls="compare">답변 비교하기</button>
   </footer>
 
   <template id="pane">
     <section class="panel">
       <div class="toolbar">
-        <div class="identity"><img alt=""><strong></strong></div>
+        <div class="identity"><img alt="" draggable="false"><strong></strong></div>
         <span class="status" role="status"></span>
-        <div class="grow"></div>
-        <button class="previous" title="임시 보관한 이전 ChatGPT 입력 보기" hidden>이전 입력</button>
+        <div class="grow panel-grip" title="드래그하여 위치 변경" aria-hidden="true"></div>
         <button class="icon refresh" type="button" data-icon="refresh" title="새로고침"></button>
         <button class="icon reset" data-icon="new" title="새 대화"></button>
         <a class="icon external" data-icon="external" target="_blank" rel="noopener noreferrer" title="새 탭에서 열기"></a>
@@ -100,12 +101,13 @@
         <div id="cxChoices" role="group" aria-labelledby="cxSources"></div>
         <details id="cxDetails">
           <summary>질문·답변 수정 또는 직접 붙여넣기</summary>
-          <label>질문<textarea id="cxPrompt" rows="2" autocomplete="off" spellcheck="false" placeholder="세 AI에 물어본 같은 질문"></textarea></label>
+          <label>질문<textarea id="cxPrompt" rows="2" autocomplete="off" spellcheck="false" placeholder="여러 AI에 보낸 공통 질문"></textarea></label>
           <div id="cxInputs"></div>
         </details>
         <div class="cx-row"><h3>전송 내용 미리보기</h3><span id="cxBlind">블라인드 분석</span></div>
+        <p id="cxExcerpt" role="status" hidden></p>
         <div class="cx-preview"><h4 id="cxQuestion"></h4><div id="cxAnswers"></div></div>
-        <p class="cx-privacy">개인정보 자동 검사는 놓치는 내용이 있을 수 있습니다. 전송 전 기밀정보를 확인하세요.</p>
+        <p class="cx-privacy">Google이 무료 API 입력을 검토하거나 제품 개선에 사용할 수 있어요. 개인정보와 기밀은 지워 주세요.</p>
       </div>
       <div id="cxBusy" hidden role="status">
         <div class="cx-loader"></div>
@@ -116,9 +118,10 @@
     </div>
     <div class="cx-foot">
       <p id="cxError" hidden role="alert"></p>
+      <button type="button" id="cxMaskPrivate" hidden>개인정보 가리기</button>
       <button id="cxAlternate" hidden>Gemini 3.1 Flash-Lite로 한 번 분석</button>
       <div id="cxInfo" role="status"></div>
-      <p class="cx-scope">미리보기의 질문과 선택한 답변만 Google Gemini API로 보냅니다. 첨부파일과 이전 대화는 제외됩니다.</p>
+      <p class="cx-scope">질문과 선택한 답변만 VENN 공용 서버를 거쳐 Google Gemini API로 보냅니다. 첨부파일과 이전 대화는 제외됩니다.</p>
       <button class="primary" id="cxStart">분석 시작</button>
       <div id="cxActions" hidden>
         <button id="cxEdit">대상 변경</button>
@@ -140,15 +143,15 @@
   </dialog>
   <dialog id="install" aria-labelledby="installTitle">
     <div class="dialog-head">
-      <h2 id="installTitle">Chrome에서 VENN 시작하기</h2>
+      <h2 id="installTitle"><span id="installBrowser">Chrome</span>에서 VENN 시작하기</h2>
       <button class="icon close" data-icon="x" title="설치 안내 닫기"></button>
     </div>
-    <p>지금은 파일로 열었어요. 실제 AI에 질문하려면 Chrome에 설치해 주세요.</p>
+    <p>지금은 미리보기예요. 실제 AI에 질문하려면 확장 프로그램을 설치하세요.</p>
     <ol>
-      <li>ZIP의 압축을 풀고 Chrome 주소창에 <code>chrome://extensions</code>를 입력하세요.</li>
-      <li><b>개발자 모드</b>를 켜고 <b>압축해제된 확장 프로그램을 로드합니다</b>를 누르세요.</li>
+      <li>ZIP의 압축을 풀고 주소창에 <code id="installAddress">chrome://extensions</code>를 입력하세요.</li>
+      <li><b>개발자 모드</b>를 켜고 <b id="installUnpacked">압축해제된 확장 프로그램을 로드합니다</b>를 누르세요.</li>
       <li><code>manifest.json</code>이 들어 있는 폴더를 선택하세요.</li>
-      <li>같은 Chrome에서 각 AI에 로그인한 뒤 퍼즐 아이콘에서 <b>VENN</b>을 열어 주세요.</li>
+      <li>이 브라우저에서 각 AI에 로그인한 뒤 확장 메뉴에서 <b>VENN</b>을 여세요.</li>
     </ol>
     <div class="actions"><button id="previewOnly">미리보기만 열기</button><button id="copyExtensions" class="primary">설치 주소 복사</button></div>
   </dialog>
@@ -158,24 +161,51 @@
       <button class="icon close" data-icon="x" title="닫기"></button>
     </div>
     <form id="settingsForm">
-      <label class="row">화면 테마
+      <label class="row"><span><i data-symbol="sun"></i>화면 테마</span>
         <select id="theme">
           <option value="light">라이트</option>
           <option value="dark">다크</option>
           <option value="system">시스템 설정</option>
         </select>
       </label>
-      <label class="row">전송 키
+      <label class="row"><span><i data-symbol="globe"></i>언어</span>
+        <select id="language">
+          <option value="ko" lang="ko">한국어</option>
+          <option value="en" lang="en">English</option>
+        </select>
+      </label>
+      <label class="row"><span><i data-symbol="popup"></i>아이콘 클릭 시</span>
+        <select id="launch">
+          <option value="tab">새 탭</option>
+          <option value="window">새 창</option>
+          <option value="popup">팝업 창</option>
+        </select>
+      </label>
+      <div class="layout-group">
+        <div class="row"><span id="agentTitle"><i data-symbol="panes"></i>에이전트</span>
+          <button type="button" id="resetLayout">기본 배치</button></div>
+        <div id="agentOrder" role="group" aria-labelledby="agentTitle"></div>
+        <p id="agentHint" class="help" aria-live="polite">화살표로 순서를 바꾸고, 스위치로 한 곳을 끌 수 있어요.</p>
+      </div>
+      <div class="instructions-group">
+        <label class="row" for="instructions"><span><i data-symbol="new"></i>공통 답변 지침</span></label>
+        <textarea id="instructions" rows="2" aria-describedby="instructionsHint" placeholder="예) 한국어로 결론부터 간단히 답해 주세요."></textarea>
+        <p id="instructionsHint" class="help">질문 앞에 자동으로 붙습니다. 비워 두면 적용되지 않아요.</p>
+      </div>
+      <label class="row"><span><i data-symbol="keyboard"></i>전송 키</span>
         <select id="hotkey">
           <option value="enter">Enter</option>
           <option value="ctrl">Ctrl + Enter</option>
         </select>
       </label>
       <div id="access">
-        <label class="row">Claude 동시 전송<input id="claudeAuto" type="checkbox" role="switch"></label>
+        <label class="row"><span><i data-symbol="send"></i>Claude 동시 전송</span><input id="claudeAuto" type="checkbox" role="switch"></label>
         <p class="help"><a target="_blank" rel="noopener noreferrer" href="https://www.anthropic.com/legal/consumer-terms">Anthropic</a>이 웹 자동 접근을 별도로 허용한 경우에만 사용하세요. 끄면 Claude에는 질문을 복사해 직접 보낼 수 있어요.</p>
       </div>
-      <div class="actions"><button class="primary">저장</button></div>
+      <div class="actions">
+        <button id="recoverDraft" type="button" aria-haspopup="dialog" aria-controls="previousInput" title="임시 보관한 이전 ChatGPT 입력 보기" hidden>ChatGPT 초안</button>
+        <button id="cancelSettings" type="button">취소</button><button class="primary">저장</button>
+      </div>
     </form>
   </dialog>
   <dialog id="prompts" aria-labelledby="libraryTitle">
