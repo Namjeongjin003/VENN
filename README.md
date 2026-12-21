@@ -26,7 +26,6 @@ ChatGPT·Gemini·Claude에 같은 질문을 한 번에 보내고, AI 이름을 �
 
 - 분석은 VENN 공용 서버(Cloudflare Workers)를 거쳐 Google Gemini API로 처리되므로, 별도 서버 실행이나 API 키 설정이 필요 없습니다. 만 18세 이상 테스트용이며 사용량 한도는 공동으로 적용됩니다.
 - 무료 API의 입력과 출력은 제품 개선에 사용될 수 있으니 개인정보, 기밀정보, 인증 정보를 넣지 마세요.
-- Anthropic 약관상 Claude 웹 자동 전송은 별도 허용이 있을 때만 사용하세요. 허용이 없다면 첫 전송 전에 **설정 → Claude 동시 전송**을 끄고, Claude 패널의 **질문 복사**로 직접 붙여넣으세요.
 
 자세한 내용은 [설치 안내](VENN/설치안내.md)와 [VENN README](VENN/README.md)를 참고하세요.
 
