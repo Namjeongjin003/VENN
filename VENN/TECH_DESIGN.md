@@ -19,7 +19,7 @@
 | 구성 요소 | 선택 기술 | 역할 / 선정 이유 |
 |---|---|---|
 | 프론트엔드 | Chrome 확장 프로그램(Manifest V3), HTML·CSS·바닐라 JavaScript | 사용자가 이미 로그인한 AI 사이트 세 개를 한 창에 띄워야 해서 웹앱이 아닌 확장 프로그램을 선택. MIT 라이선스 오픈소스 구조를 기반으로 빌드 도구 없이 단순하게 구성 |
-| 백엔드 | Cloudflare Workers 공용 서버(Worker 이름 `venn-api`, workers.dev 무료 플랜) | 운영자 Gemini 키를 서버 비밀값으로만 보관해, 사용자는 키 발급·서버 실행 없이 VENN.zip 설치만으로 비교 기능을 사용. 비교 요청(`/compare`)만 처리하고 질문·답변은 저장하지 않음. Google이 일부 실행 위치를 지원 지역 밖으로 판정해 실행 위치를 서울 인근으로 지정. 서버 비용 0원 |
+| 백엔드 | Cloudflare Workers 공용 서버(Worker 이름 `venn-api`, workers.dev 무료 플랜). 코드: [`VENN/worker/venn.mjs`](worker/venn.mjs) | 운영자 Gemini 키를 서버 비밀값으로만 보관해, 사용자는 키 발급·서버 실행 없이 VENN.zip 설치만으로 비교 기능을 사용. 비교 요청(`/compare`)만 처리하고 질문·답변은 저장하지 않음. Google이 일부 실행 위치를 지원 지역 밖으로 판정해 실행 위치를 서울 인근으로 지정. 서버 비용 0원 |
 | 데이터베이스 | 해당 없음 (브라우저 localStorage만 사용) | 답변·질문을 저장하지 않는 것이 보안 요구사항. 화면 설정과 프롬프트 목록만 사용자 브라우저에 저장 |
 | AI 모델 / API | Google Gemini API: 기본 `gemini-3.5-flash-lite`, 일일 한도 소진(429) 시 `gemini-3.1-flash-lite`로 1회 자동 전환. 혼잡 시 보조 모델 직접 선택 가능 | 비교 1회당 API 요청 1회. 무료 등급 모델별 하루 500회(12/18 확인)를 전체 사용자가 공유해 두 모델 합계 약 1,000회. 무료 등급은 전송 내용이 서비스 개선에 쓰일 수 있어 개인정보 검사 후 전송하고, `store: false`로 요청을 저장하지 않음 |
 | 인증 | 별도 인증 없음 (각 AI 사이트의 본인 로그인 사용) | 회원가입 없이 이미 쓰는 계정 그대로 사용. VENN은 쿠키·비밀번호를 읽거나 저장하지 않음 |
@@ -43,6 +43,12 @@
 - 서버·DB 어디에도 질문·답변을 저장하지 않는다.
 - 원본 대화는 각 사이트에 그대로 두고 비교용 사본만 전송한다.
 - 원본 첨부파일과 미전송 초안은 보내지 않는다.
+
+### 서버 코드 관리
+
+- 운영 Worker 코드는 [`VENN/worker/venn.mjs`](worker/venn.mjs)에 있다. Cloudflare 대시보드에서 이 코드를 붙여 넣어 배포한다.
+- Gemini 키는 코드에 없고 Cloudflare Worker Secret(`GEMINI_API_KEY`)으로만 읽는다. 코드 안의 서버 주소와 확장 프로그램 출처 해시는 공개 값이다.
+- 확장 프로그램 ZIP에는 포함되지 않는다.
 
 ## 3. 데이터 사전
 
@@ -97,8 +103,8 @@ DB 테이블은 없다. 브라우저 localStorage의 두 저장 키를 사용하
 |---|---|---|---|---|---|
 | DEV-01 | 세 AI 동시 전송·나란히 표시 | 프론트엔드 | 질문 1회로 세 패널 전송, 실패 패널만 재전송 | 완료 | `VENN/extension/panels.js`, `bridge.js` |
 | DEV-02 | 상충 정보 비교 — 블라인드 Gemini 분석 | 프론트엔드 | 답변 비교하기 → 분석 시작 시 서로 다른 날짜·금액·수치가 상충 정보 표로 표시되고, 단위만 다른 같은 정보는 상충으로 보지 않음. 서비스명은 분석 후 실제 이름으로 복원 | 완료 | `VENN/extension/compare/analysis.js`, `drawer.js` |
-| DEV-03 | 공용 서버 연결·통합 분석 | 백엔드(Cloudflare Worker) | API 키·서버 실행 없이 VENN.zip 설치만으로 5항목 분석 결과 표시, 일일 한도 소진 시 3.1 Flash-Lite로 자동 전환 | 완료 | `worker/venn.mjs`(운영 Worker 원본, 확장 ZIP 미포함), `VENN/extension/compare/drawer.js` |
-| DEV-04 | 개인정보 검사·가리기 | 프론트엔드·백엔드 | 개인정보 감지 시 경고하고 비교용 사본에서만 가림, 이름은 검사 제외, 확장과 서버 양쪽에서 검사 | 완료 | `VENN/extension/compare/privacy.js`, `worker/venn.mjs` |
+| DEV-03 | 공용 서버 연결·통합 분석 | 백엔드(Cloudflare Worker) | API 키·서버 실행 없이 VENN.zip 설치만으로 5항목 분석 결과 표시, 일일 한도 소진 시 3.1 Flash-Lite로 자동 전환 | 완료 | `VENN/worker/venn.mjs`(운영 Worker 원본, 확장 ZIP 미포함), `VENN/extension/compare/drawer.js` |
+| DEV-04 | 개인정보 검사·가리기 | 프론트엔드·백엔드 | 개인정보 감지 시 경고하고 비교용 사본에서만 가림, 이름은 검사 제외, 확장과 서버 양쪽에서 검사 | 완료 | `VENN/extension/compare/privacy.js`, `VENN/worker/venn.mjs` |
 | DEV-05 | 기술 설계서·테스트 기록 정리 및 GitHub 등록 | 기획·QA | TECH_DESIGN.md 작성, 테스트 전 항목 판정 기록, GitHub에 커밋 | 진행 중 | `VENN/TECH_DESIGN.md`, `VENN/변경사항및테스트.md` |
 
 ## 8. 테스트
