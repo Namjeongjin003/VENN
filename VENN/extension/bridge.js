@@ -584,6 +584,9 @@
     button.click();
     // A click alone isn't confirmation. Don't retry when state is ambiguous.
     const changed = await until(() => isBusy() || !input.isConnected || !draft(input), 3500);
+    // Keep a click with a late acknowledgement eligible for a read-only
+    // comparison. Never infer success on time alone or click again.
+    if (gpt && !changed) return 'unconfirmed';
     return changed ? 'submitted' : 'unknown';
   }
 

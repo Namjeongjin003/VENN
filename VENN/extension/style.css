@@ -374,3 +374,33 @@ html:is(:lang(ja),:lang(zh)) :is(dialog p, #preferences .help, #install ol, .not
   #preferences { scroll-padding-bottom:68px }
   #preferences .actions { position:sticky; bottom:0; z-index:1; background:var(--sheet); box-shadow:0 14px var(--sheet) }
 }
+
+/* Local documents share the existing settings palette and dialog controls. */
+.document-links { display:flex; justify-content:center; flex-wrap:wrap; margin-top:12px; gap:2px 4px }
+.document-links button { border-radius:7px; min-height:32px; padding:4px 9px; font-size:13px; color:var(--sub); font-weight:550; overflow-wrap:anywhere }
+.document-links button:hover, .document-links button:focus-visible { text-decoration:underline; text-underline-offset:3px }
+#preferences .document-links + .actions { margin-top:7px }
+#transferNotice { width:min(460px,94vw); max-width:94vw; max-height:94dvh; padding:24px }
+#transferNotice .dialog-head { justify-content:flex-start; gap:10px; margin:0 0 16px }
+/* Initial reading position only. Interactive controls keep their focus rings. */
+#transferTitle:focus { outline:none }
+#transferText p { font-size:14px; line-height:1.65; margin-top:12px; overflow-wrap:anywhere }
+#transferText .transfer-warning { background:var(--soft); padding:12px 14px; border-radius:10px; font-size:13px }
+#startVenn { width:100%; margin-top:10px; min-height:44px; font-size:14px }
+.info-document { width:min(580px,94vw); padding:0 }
+.info-document[open] { display:flex; flex-direction:column }
+.info-document .dialog-head { margin:0; padding:14px 16px 14px 24px; border-bottom:1px solid var(--edge); gap:8px }
+.document-body { min-height:0; overflow:auto; overscroll-behavior:contain; padding:20px 24px 26px; font-size:14px; line-height:1.7; overflow-wrap:anywhere }
+.document-body:focus-visible { outline:2px solid var(--blue); outline-offset:-3px }
+.document-body p { line-height:inherit; color:var(--sub) }
+.document-body h3 { font-size:15px; margin:20px 0 5px }
+.document-body p + p { margin-top:9px }
+.document-body a { color:var(--link); text-underline-offset:3px }
+.document-body pre { margin:0; white-space:pre-wrap; font:inherit; font-size:13px; color:var(--sub) }
+.policy-sources { display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:8px; font-size:13px }
+@media(max-width:480px) {
+  #transferNotice, .document-body { padding:18px }
+  .info-document .dialog-head { padding:10px 10px 10px 18px }
+  .document-links button { padding-inline:5px; font-size:12px }
+  .document-links { column-gap:1px }
+}

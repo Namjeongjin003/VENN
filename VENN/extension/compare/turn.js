@@ -11,8 +11,11 @@
   if (location.protocol === 'chrome-extension:' || location.protocol === 'file:') {
     let current;
     function ask(panel,turn,hash,signal) {
+      const recover = turn!=='manual' && panel.id==='chatgpt' && panel.unconfirmedTurn===turn;
       const eligible = () => turn==='manual' ? !current && panel.root.classList.contains('active') :
-        current?.turn===turn && panel.turn===turn;
+        current?.turn===turn && (recover
+          ? panel.unconfirmedTurn===turn && !panel.pending && panel.state==='ready'
+          : panel.turn===turn);
       if (!panel.frame || !eligible() || panel.pending) return {state:'missing'};
       const frame = panel.frame.contentWindow;
       return new Promise(resolve=>{
@@ -34,10 +37,11 @@
             return finish({state:'prompt',prompt:data.prompt});
           }
           if (data?.state==='ready' && typeof data.answer==='string' && data.answer.trim()) {
+            if (recover) panel.confirmFromComparison(turn);
             finish({state:'ready',answer:data.answer});
           } else finish({state:['busy','mismatch','long'].includes(data?.state) ? data.state : 'missing'});
         };
-        try { frame.postMessage({type:'READ_CURRENT_ANSWER',turn,hash},panel.origin,[port2]); }
+        try { frame.postMessage({type:'READ_CURRENT_ANSWER',turn,hash,recover},panel.origin,[port2]); }
         catch { finish({state:'missing'}); }
       });
     }
@@ -65,9 +69,10 @@
 
   if (parent === window || parent !== top ||
       location.ancestorOrigins[0] !== chrome.runtime.getURL('').slice(0,-1)) return;
+  const gpt = location.hostname==='chatgpt.com';
   const profile = {
     'chatgpt.com':{
-      user:'[data-message-author-role="user"],[data-turn="user"],[data-testid="user-message"]',
+      user:'[data-message-author-role="user"],[data-turn="user"],[data-testid="user-message"],.user-message-bubble-color',
       prompt:'.whitespace-pre-wrap,[data-message-author-role="user"],.user-message-bubble-color',
       reply:'[data-message-author-role="assistant"],[data-turn="assistant"],[data-testid="assistant-message"]',
       body:'.markdown,[data-message-author-role="assistant"],.prose'
@@ -111,10 +116,11 @@
     walk(root);
     return chunks.join('').replace(/\u00a0/g,' ').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
   }
+  const outermost = items=>items.filter(node=>!items.some(other=>other!==node && other.contains(node)));
   function contents(root,selectors) {
     for (const selector of selectors.split(',')) {
       const matches = [...root.querySelectorAll(selector)].filter(visible).filter(el=>!el.closest(controls));
-      const top = matches.filter(node=>!matches.some(n=>n!==node && n.contains(node)));
+      const top = outermost(matches);
       const text = top.map(renderedText).filter(Boolean).join('\n\n');
       if (text) return text;
     }
@@ -132,21 +138,30 @@
     fragment.querySelectorAll('p,div,li,pre,tr').forEach(block=>block.append('\n'));
     return fragment.textContent.replace(/\n{3,}/g,'\n\n').trim();
   }
+  const headingsSelector = 'h1,h2,h3,h4,h5,h6,[role=heading]';
+  const after = (first,next) => Boolean(first.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const streaming = '[aria-busy=true],[data-is-streaming=true],.result-streaming';
+  const generating = el=>el.closest(streaming) || el.querySelector(streaming);
+  // Compact ChatGPT may expose only accessible speaker headings. Match a
+  // whole label (including pairs such as "내가 한 말: You said:"), not prose.
+  const userLabel = /^(?:나의 말|내가 한 말|내 말|나|사용자|You(?: said)?|あなた(?:の発言)?|ユーザー|[你您](?:说|說)?|Tú(?: dijiste)?|Você(?: disse)?|Vous(?: avez dit)?|Du(?: hast gesagt)?)$/iu;
+  const botLabel = /^(?:ChatGPT(?:\s*(?:의\s*)?(?:말|답변|응답|said|回答|の発言|の回答|说|說|dijo|disse|a dit|hat gesagt))?|Assistant)$/iu;
   function chatHeadings() {
-    if (location.hostname!=='chatgpt.com') return null;
-    // Compact translated layouts can put two localized labels and direction
-    // marks in the same heading. A message can itself contain markdown headings.
-    const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')]
-      .filter(n=>!n.closest(excluded+',pre,code,.markdown') &&
+    if (!gpt) return null;
+    const headings = [...document.querySelectorAll(headingsSelector)]
+      .filter(n=>!n.closest(excluded+',pre,code,.markdown,.prose,button,[role=button]') &&
         (n.matches('h4,.sr-only') || n.textContent.length<65));
     const label = el=>el.textContent.replace(/\p{Cf}/gu,'').replace(/\s+/g,' ').trim();
-    const user = headings.findLast(el=>/내가 한 말|You said|^(사용자|You)[:：]?$/i.test(label(el)));
+    const matches = (el,re)=>{
+      const parts=label(el).split(/[:：]/).map(s=>s.trim()).filter(Boolean);
+      return parts.length>0 && parts.every(s=>re.test(s));
+    };
+    const user = headings.findLast(el=>matches(el,userLabel));
     if (!user) return null;
-    const after = (first,next) => Boolean(first.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const bot = headings.find(el=>after(user,el) && /ChatGPT\s*(답변|said)|^(ChatGPT|Assistant)[:：]?$/i.test(label(el)));
+    const bot = headings.find(el=>after(user,el) && matches(el,botLabel));
     if (!bot) return {user,question:''};
     const actions = [...document.querySelectorAll('button,[role=button]')].filter(el=>
-      !el.closest('pre,code,nav,aside,form,[hidden]'));
+      !el.closest('pre,code,nav,aside,form,[hidden],.markdown,.prose'));
     function copyButton(start,end) {
       return actions.find(el=>after(start,el) && (!end || after(el,end)) &&
         (el.dataset.testid==='copy-turn-action-button' ||
@@ -155,47 +170,89 @@
     const question = between(user,copyButton(user,bot) || bot);
     const button = copyButton(bot);
     const section = bot.closest('section,article');
-    return {user,question,body:()=>{
+    return {user,bot,question,body:()=>{
       if (button) return between(bot,button);
-      if (!section || section.contains(user) || section.querySelector('form,[contenteditable=true]')) return '';
-      return renderedText(section).replace(/^ChatGPT\s*(답변|said)[:：]?\s*/i,'').trim();
+      if (!section || section.querySelector('form,[contenteditable=true]')) return '';
+      // Copy controls may not have mounted yet. Stay inside this answer.
+      if (section.contains(user)) {
+        const body=[...section.querySelectorAll('.markdown,.prose,[data-message-content],p')]
+          .filter(el=>after(bot,el) && !bot.contains(el) && visible(el) && !el.closest(controls));
+        return outermost(body).map(renderedText).join('\n\n').trim();
+      }
+      return renderedText(section).replace(/^ChatGPT\s*(?:의\s*)?(?:말|답변|응답|said)[:：]?\s*/i,'').trim();
     }};
+  }
+  // Last resort only after a verified user prompt. Search the same turn
+  // or its immediate response, never every piece of markdown on the page.
+  function unlabelledBodies(user) {
+    const rowSelector='article,[data-testid^="conversation-turn-"],section[data-turn-id],section[data-turn]';
+    const row=user.closest(rowSelector);
+    const scope=row || user.closest('section') || user.parentElement;
+    if (!scope || scope===document.body) return [];
+    const candidates=container=>[...container.querySelectorAll('.markdown,.prose,[data-message-content]')]
+      .filter(el=>after(user,el) && !user.contains(el) && !el.contains(user) &&
+        visible(el) && !el.closest(controls+',pre,code,'+profile.user));
+    // Do not include cards elsewhere in a whole-page container.
+    const inside=scope.matches('main,[role=main]')
+      ? candidates(scope).filter(el=>user.nextElementSibling?.contains(el)) : candidates(scope);
+    if (inside.length || !row) return inside;
+    const next=row.nextElementSibling;
+    if (!next?.matches(rowSelector+',section') || next.matches(profile.user) || next.querySelector(profile.user)) return [];
+    return candidates(next);
   }
   function trimSiteText(text) {
     if (location.hostname!=='gemini.google.com') return text.trim();
     return text.replace(/(?:Gemini는 AI이며[\s\S]{0,140}?실수를 할 수 있습니다\.?|Gemini can make mistakes[^\n]{0,140})\s*(?:개인\s*정보 보호 및 Gemini|Your privacy (?:and|&) Gemini)?\s*$/i,'').trim();
   }
-  let previous, submission;
+  let previous, submission, oldMarkers, oldMessageId;
+  function messageId(node) {
+    return node?.closest('[data-message-id]')?.dataset.messageId ||
+      node?.querySelector('[data-message-id]')?.dataset.messageId ||
+      node?.closest('[data-turn-id]')?.dataset.turnId;
+  }
   async function snapshot(msg,busy) {
     if (busy()) return {state:'busy'};
-    const user = lastUser();
-    const heading = chatHeadings();
-    if (!user && !heading) return {state:'missing'};
-    if (user && submission === msg.turn && previous?.deref() === user) return {state:'mismatch'};
+    if (msg.recover && (!gpt || submission!==msg.turn)) return {state:'missing'};
+    let user = lastUser();
+    let heading = chatHeadings();
+    // A newer compact turn can follow a normal one, or vice versa.
+    if (user && heading) {
+      if (after(user,heading.user) && !user.contains(heading.user)) user = null;
+      else if (!heading.bot || !after(user,heading.bot)) heading = null;
+    }
+    const anchor=user || heading?.user;
+    if (!anchor) return {state:'missing'};
+    if (submission===msg.turn && (previous?.deref()===anchor || oldMarkers?.has(anchor) ||
+        (oldMessageId && messageId(anchor)===oldMessageId))) return {state:msg.recover?'missing':'mismatch'};
     const question = heading?.question || (user && contents(user,profile.prompt));
     if (!msg.hash) return {state:'prompt',prompt:question};
-    if (heading?.question && await digest(heading.question) === msg.hash) {
-      const answer = heading.body();
-      if (answer) return {state:'ready',answer};
-    }
-    if (!user) return {state:'missing'};
-    const direct = contents(user,profile.prompt);
-    if (await digest(direct) !== msg.hash && await digest(renderedText(user)) !== msg.hash) {
-      // Some layouts put an accessible heading or a file badge next to the prompt.
-      // Compare only the last user's own visible text blocks, never older turns.
-      const blocks = [...user.querySelectorAll('p,div,span')].filter(visible).slice(-48);
-      const matches = await Promise.all(blocks.map(el=>digest(el.innerText)));
-      if (!matches.includes(msg.hash)) return {state:'mismatch'};
+    const paired = heading?.question && await digest(heading.question)===msg.hash;
+    if (!paired && !user) return {state:heading?.question?'mismatch':'missing'};
+    if (!paired) {
+      const direct = contents(user,profile.prompt);
+      if (await digest(direct) !== msg.hash && await digest(renderedText(user)) !== msg.hash) {
+        // Some layouts add a file badge or a heading next to the question.
+        const blocks = [...user.querySelectorAll('p,div,span')].filter(visible).slice(-48);
+        const matches = await Promise.all(blocks.map(el=>digest(el.innerText)));
+        if (!matches.includes(msg.hash)) return {state:'mismatch'};
+      }
     }
     const following = [...document.querySelectorAll(profile.reply)].filter(el=>
-      visible(el) && !el.closest(controls) && !user.contains(el) && !el.contains(user) &&
-      Boolean(user.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
-    const nodes = following.filter(el=>!following.some(p=>p!==el && p.contains(el)));
-    if (!nodes.length) return {state:'missing'};
-    if (nodes.some(el=>el.closest('[aria-busy=true],[data-is-streaming=true],.result-streaming') ||
-        el.querySelector('[aria-busy=true],[data-is-streaming=true],.result-streaming'))) return {state:'busy'};
-    const answer = trimSiteText(nodes.map(n=>contents(n,profile.body)).filter(Boolean).join('\n\n'));
-    if (!answer || !user.isConnected || user !== lastUser()) return {state:'missing'};
+      visible(el) && !el.closest(controls) && !anchor.contains(el) && !el.contains(anchor) && after(anchor,el));
+    const nodes = outermost(following);
+    if (nodes.some(generating)) return {state:'busy'};
+    let answer = trimSiteText(nodes.map(n=>contents(n,profile.body)).filter(Boolean).join('\n\n'));
+    if (!answer && paired) {
+      const section=heading.bot.closest('section,article');
+      if (generating(heading.bot) || (section && !section.contains(anchor) && generating(section))) return {state:'busy'};
+      answer = heading.body();
+    }
+    if (!answer && gpt && user) {
+      const bodies=unlabelledBodies(user);
+      if (bodies.some(generating)) return {state:'busy'};
+      answer = outermost(bodies).map(renderedText).filter(Boolean).join('\n\n');
+    }
+    if (!answer || !anchor.isConnected || (user && user!==lastUser())) return {state:'missing'};
     return {state:'ready',answer};
   }
   globalThis.comparisonTurn = Object.freeze({
@@ -204,11 +261,23 @@
       submission = turn;
       const node = lastUser();
       previous = node ? new WeakRef(node) : null;
+      if (gpt) {
+        oldMarkers = new WeakSet(document.querySelectorAll(profile.user+','+headingsSelector));
+        oldMessageId = messageId(node);
+      }
     },
     async readFrame(msg,busy) {
       if (typeof msg.turn !== 'string' || (!(msg.turn==='manual' && msg.hash===null) &&
           !/^[0-9a-f]{64}$/.test(msg.hash))) return {state:'missing'};
-      const first = await snapshot(msg,busy);
+      let first = await snapshot(msg,busy);
+      // Only while reading a requested comparison. Never resend or poll a site.
+      if (gpt && msg.hash && first.state==='missing') {
+        for (const delay of [350,750]) {
+          await new Promise(resolve=>setTimeout(resolve,delay));
+          first = await snapshot(msg,busy);
+          if (first.state!=='missing') break;
+        }
+      }
       if (first.state !== 'ready') return first;
       // One delayed check within this click, so a changing answer is not submitted.
       await new Promise(resolve=>setTimeout(resolve,350));

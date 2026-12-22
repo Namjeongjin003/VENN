@@ -194,12 +194,47 @@ applyLanguage(settings.language);
 applySettings();
 launchWindow();
 darkMode.onchange = applySettings;
-document.querySelectorAll('dialog').forEach(dialog => {
+document.querySelectorAll('dialog:not(#transferNotice)').forEach(dialog => {
   $('.close', dialog).onclick = () => dialog.close();
   dialog.addEventListener('click', event => {
     if (event.target === dialog && !dialog.matches(':hover')) dialog.close();
   });
 });
+for (const button of document.querySelectorAll('[data-document]')) {
+  const dialog = document.getElementById(button.dataset.document);
+  button.setAttribute('aria-haspopup', 'dialog');
+  button.setAttribute('aria-controls', dialog.id);
+  button.onclick = () => {
+    dialog.showModal();
+    $('.document-body', dialog).scrollTop = 0;
+  };
+}
+
+// Acknowledgement is local to this profile and independent of settings and releases.
+// Only a deliberate start opens external panels. Reading a document does not.
+async function waitForTransferNotice() {
+  const key = 'transferNoticeSeen';
+  if (read(key, false) === true) return;
+  const notice = $('#transferNotice');
+  await new Promise(resolve => {
+    function finish() {
+      window.removeEventListener('storage', sync);
+      $('#startVenn').onclick = null;
+      notice.close();
+      if (!$('dialog[open]')) $('#question').focus({preventScroll:true});
+      resolve();
+    }
+    function sync(event) {
+      if (event.key === key && read(key, false) === true) finish();
+    }
+    $('#startVenn').onclick = () => {
+      write(key, true);
+      finish();
+    };
+    window.addEventListener('storage', sync);
+    notice.showModal();
+  });
+}
 $('#access').hidden = demo;
 $('#preview').hidden = !demo;
 if (demo && location.hash !== '#preview') {

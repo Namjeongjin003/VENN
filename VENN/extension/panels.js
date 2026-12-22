@@ -267,6 +267,7 @@ class Panel {
   reset() {
     if (this.pending || this.refreshing) return;
     this.turn = null;
+    this.unconfirmedTurn = null;
     if (!demo && !panels.some(p=>p.turn)) comparisonTurn.clear();
     clearTimeout(this.timer);
     this.closeNotice();
@@ -406,6 +407,10 @@ class Panel {
     this.pending = null;
     this.get('.refresh').disabled = this.get('.reset').disabled = false;
     clearTimeout(job.timer);
+    if (this.id === 'chatgpt' && result === 'unconfirmed') {
+      this.unconfirmedTurn = job.request.turn;
+      result = 'unknown';
+    }
     const success = result === 'submitted';
     if (success) this.turn = job.request.turn;
     const label = {draft:'초안 있음', attached:'첨부 있음', busy:'응답 중'}[result];
@@ -418,8 +423,16 @@ class Panel {
     }
     job.resolve(success);
   }
+  confirmFromComparison(turn) {
+    if (this.id !== 'chatgpt' || this.unconfirmedTurn !== turn || this.pending) return;
+    this.unconfirmedTurn = null;
+    this.turn = turn;
+    if (this.last?.turn === turn && this.noticeLabel === failures.unknown) this.closeNotice();
+    if (this.state === 'ready') this.status('연결됨','ok');
+  }
   async deliver(request) {
     if (this.root.hidden || !request || this.pending || this.refreshing) return false;
+    this.unconfirmedTurn = null;
     if (this.state === 'login') {
       this.last = request;
       this.connection('login');
@@ -500,7 +513,7 @@ if (!demo) {
     const pane = panels.find(p => p.frame && p.frame.contentWindow === event.source && p.origin === event.origin);
     if (event.isTrusted && pane && event.data) pane.receive(event.data);
   });
-  frameSetup = prepareFrames().then(() => {
+  frameSetup = waitForTransferNotice().then(prepareFrames).then(() => {
     framesEnabled = true;
     panels.forEach(panel => panel.reset());
   }).catch(() => {

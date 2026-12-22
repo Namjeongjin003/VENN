@@ -208,11 +208,112 @@
         <label class="row"><span><i data-symbol="send"></i>Claude 동시 전송</span><input id="claudeAuto" type="checkbox" role="switch"></label>
         <p class="help"><a target="_blank" rel="noopener noreferrer" href="https://www.anthropic.com/legal/consumer-terms">Anthropic</a>이 웹 자동 접근을 별도로 허용한 경우에만 사용하세요. 끄면 Claude에는 질문을 복사해 직접 보낼 수 있어요.</p>
       </div>
+      <div class="document-links">
+        <button type="button" data-document="termsDoc">이용약관</button>
+        <button type="button" data-document="privacyDoc">개인정보 처리방침</button>
+        <button type="button" data-document="licensesDoc">오픈소스 라이선스</button>
+      </div>
       <div class="actions">
         <button id="recoverDraft" type="button" aria-haspopup="dialog" aria-controls="previousInput" title="임시 보관한 이전 ChatGPT 입력 보기" hidden>ChatGPT 초안</button>
         <button id="cancelSettings" type="button">취소</button><button class="primary">저장</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="transferNotice" aria-labelledby="transferTitle" aria-describedby="transferText" closedby="none">
+    <div class="dialog-head">
+      <img src="assets/icon48.png" width="30" height="30" alt="">
+      <h2 id="transferTitle" tabindex="-1" autofocus>데이터 전송 안내</h2>
+    </div>
+    <div id="transferText">
+      <p>시작하면 켜 둔 AI 사이트에 연결합니다. 질문을 보내면 공통 답변 지침과 첨부파일도 해당 AI에 전달됩니다.</p>
+      <p>비교 분석을 요청할 때만 미리보기의 질문과 선택한 답변을 VENN 공용 서버(Cloudflare)를 거쳐 Google Gemini API로 보냅니다.</p>
+      <p class="transfer-warning">Google은 무료 API의 입력과 출력을 검토하거나 제품 개선에 사용할 수 있습니다. 개인정보와 기밀은 보내지 마세요.</p>
+    </div>
+    <div class="document-links">
+      <button type="button" data-document="termsDoc">이용약관</button>
+      <button type="button" data-document="privacyDoc">개인정보 처리방침</button>
+    </div>
+    <button id="startVenn" type="button" class="primary">확인하고 시작</button>
+  </dialog>
+  <dialog class="info-document" id="termsDoc" aria-labelledby="termsTitle">
+    <div class="dialog-head">
+      <h2 id="termsTitle">이용약관</h2>
+      <button type="button" class="icon close" data-icon="x" title="닫기"></button>
+    </div>
+    <div class="document-body" tabindex="0">
+      <p class="help"><span>시행일</span> <time datetime="2026-12-22">2026-12-22</time></p>
+      <h3>서비스 이용</h3>
+      <p>VENN은 만 18세 이상을 위한 테스트용 확장 프로그램입니다. ChatGPT, Gemini, Claude에 같은 질문을 보내고 원하는 답변을 비교할 수 있습니다. 각 서비스의 계정, 이용약관과 사용 한도가 적용됩니다.</p>
+      <h3>전송 전 확인</h3>
+      <p>전송 권한이 있는 자료만 사용하세요. 각 서비스가 허용하는 범위에서만 자동 전송하세요. Anthropic의 별도 허용을 받지 않았다면 설정에서 Claude 동시 전송을 끄고 직접 보내세요.</p>
+      <h3>결과와 이용 한도</h3>
+      <p>AI 답변과 비교 결과에는 오류나 누락이 있을 수 있습니다. 긴 답변은 일부만 분석할 수 있으니 미리보기와 원문을 확인하세요. 공용 한도가 소진되거나 외부 서비스가 변경되면 일부 기능이 중단될 수 있습니다.</p>
+      <h3>VENN 운영자 문의</h3>
+      <a href="mailto:namjeongjin003@gmail.com">namjeongjin003@gmail.com</a>
+    </div>
+  </dialog>
+  <dialog class="info-document" id="privacyDoc" aria-labelledby="privacyTitle">
+    <div class="dialog-head">
+      <h2 id="privacyTitle">개인정보 처리방침</h2>
+      <button type="button" class="icon close" data-icon="x" title="닫기"></button>
+    </div>
+    <div class="document-body" tabindex="0">
+      <p class="help"><span>시행일</span> <time datetime="2026-12-22">2026-12-22</time></p>
+      <h3>AI 사이트 연결과 전송</h3>
+      <p>시작하면 켜 둔 AI 사이트에 연결합니다. 질문을 보내면 공통 답변 지침과 첨부파일도 해당 AI에 전달됩니다.</p>
+      <p>각 사이트는 접속 시 IP 주소와 기존 로그인 쿠키 등을 처리합니다. 일반 질문은 VENN 공용 서버를 거치지 않습니다. 대상에서 제외하려면 설정에서 해당 에이전트를 끄세요.</p>
+      <h3>답변 비교와 외부 처리</h3>
+      <p>VENN은 현재 패널에서 최근 공통 질문에 해당하는 답변을 읽어 브라우저에서 미리보기를 만듭니다. 첨부파일 원본과 전체 대화 기록은 비교에 보내지 않지만, 인용된 내용은 포함될 수 있습니다. 자동 가리기는 이름 등 일부 정보를 놓칠 수 있습니다.</p>
+      <p>비교 분석을 요청할 때만 미리보기의 질문과 선택한 답변을 VENN 공용 서버(Cloudflare)를 거쳐 Google Gemini API로 보냅니다.</p>
+      <p>분석 언어와 모델 선택도 전달됩니다. 한도 초과 시 대체 모델로 다시 요청하거나 번역 보정을 위해 결과 일부를 Google에 다시 보낼 수 있습니다.</p>
+      <p>Google은 무료 API의 입력과 출력을 검토하거나 제품 개선에 사용할 수 있습니다. 개인정보와 기밀은 보내지 마세요.</p>
+      <h3>저장과 삭제</h3>
+      <p>설정과 공통 지침, 저장한 프롬프트, 안내 확인 여부는 이 브라우저 프로필에 저장됩니다. 설정에서 지침을 지우고 저장소에서 프롬프트를 삭제할 수 있습니다. 확장을 삭제하면 로컬 데이터가 지워집니다. 대화 기록은 각 AI 사이트에서 별도로 삭제하세요.</p>
+      <p>비교용 사본과 임시 초안은 탭을 닫거나 새로고침하면 사라집니다. VENN 서버 코드는 대화나 분석 결과를 별도로 기록하지 않습니다. 과도한 요청을 막기 위해 IP 주소에서 만든 해시값과 요청 시각을 서버 메모리에 보관하며, 항목 교체 또는 서버 인스턴스 종료 시 지웁니다.</p>
+      <h3>외부 서비스와 국외 처리</h3>
+      <p>외부 서비스는 해외에서 데이터를 처리할 수 있습니다. 접속 기록, 콘텐츠 보관 기간과 삭제 방법은 각 서비스의 정책과 계정 설정에 따라 달라집니다.</p>
+      <div class="policy-sources">
+        <a href="https://openai.com/policies/privacy-policy/" target="_blank" rel="noopener noreferrer">OpenAI</a>
+        <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google</a>
+        <a href="https://www.anthropic.com/legal/privacy" target="_blank" rel="noopener noreferrer">Anthropic</a>
+        <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener noreferrer">Cloudflare</a>
+        <a href="https://aistudio.google.com/docs/terms#unpaid-services" target="_blank" rel="noopener noreferrer">Gemini API</a>
+      </div>
+      <h3>VENN 운영자 문의</h3>
+      <p>개인정보 열람·정정·삭제·처리정지 요청은 아래 주소로 보내 주세요. 문의에 대화 원문이나 민감한 자료를 첨부하지 마세요.</p>
+      <a href="mailto:namjeongjin003@gmail.com">namjeongjin003@gmail.com</a>
+    </div>
+  </dialog>
+  <dialog class="info-document" id="licensesDoc" aria-labelledby="licensesTitle">
+    <div class="dialog-head">
+      <h2 id="licensesTitle">오픈소스 라이선스</h2>
+      <button type="button" class="icon close" data-icon="x" title="닫기"></button>
+    </div>
+    <div class="document-body" tabindex="0">
+      <p>두 프로젝트의 MIT 라이선스 원문은 아래와 같습니다. 변경 내역과 출처는 배포 폴더의 NOTICE.txt에도 있습니다.</p>
+      <h3><a href="https://github.com/Manho/Panelize/tree/efb0af930627b2043c70a0dbdadf4bcc4ce29fd6" target="_blank" rel="noopener noreferrer">Panelize 2.4.0</a></h3>
+      <p lang="en">Copyright (c) 2025 Xiaolai<br>Copyright (c) 2025-2026 Wenhao</p>
+      <h3><a href="https://github.com/lobehub/lobe-icons" target="_blank" rel="noopener noreferrer">LobeHub · Lobe Icons</a></h3>
+      <p lang="en">Copyright (c) 2023 LobeHub</p>
+      <h3 lang="en">MIT License</h3>
+      <pre lang="en">Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+    </div>
   </dialog>
   <dialog id="prompts" aria-labelledby="libraryTitle">
     <div class="dialog-head">
