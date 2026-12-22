@@ -203,16 +203,28 @@
     }
     return s;
   }
-  function checked(result,labels) {
+  function checked(result,labels,language='ko') {
     validate(result,schema(labels));
-    const sentences = new Intl.Segmenter('ko',{granularity:'sentence'});
+    const sentences = new Intl.Segmenter(language,{granularity:'sentence'});
     if (result.summary.reduce((count,s) => count + [...sentences.segment(s)].length,0) > 3) fail('FORMAT');
+    // Map localized missing-value labels back to the existing table sentinel.
+    const absent = {en:/^(?:notmentioned|notspecified|notstated|notprovided)$/i,
+      fr:/^(?:non(?:mentionné|précisé|indiqué|renseigné)e?s?|absente?|aucunemention)$/iu,
+      de:/^(?:nicht(?:erwähnt|genannt|angegeben|aufgeführt)|keineangabe[n]?)$/iu,
+      es:/^(?:nosemenciona|nomencionad[oa]|noindicad[oa])$/i, 'pt-BR':/^(?:nãomencionad[oa]|nãoinformad[oa]|nãoconsta)$/i,
+      ja:/^(?:言及なし|記載なし|明記なし|記述なし)$/, 'zh-CN':/^(?:未提及|未说明|未明确|未注明)$/}[language];
+    const conflictWords = {en:/\b(?:conflict|disagree|differ|inconsisten|contradict|discrepan)\w*/i,
+      fr:/contradic|contradis|diverg|désaccord|diff[èé]r|incompatib|conflit/i,
+      de:/widerspr|abweich|unterschied|uneinig|unvereinbar|stimmen nicht überein/i,
+      es:/contradic|conflicto|diferencia|discrepancia|incompatib|desacuerdo/i,
+      'pt-BR':/contradi|conflito|diferença|divergência|incompatíve|discord/i,
+      ja:/矛盾|食い違|相違|不一致|異な|違い/, 'zh-CN':/冲突|矛盾|不一致|分歧|不同|差异/}[language] || /상충|불일치|충돌|엇갈|다릅|다르|달라|차이/;
     const conflicts = [];
     const removed = [];
     for (const row of result.conflicts) {
       const values = Object.fromEntries(labels.map(id => {
         const text = row.values[id].trim();
-        return [id,/^(?:미명시|미기재|언급없음|명시되지않음|정보없음|미언급)$/.test(compact(text)) ? '미언급' : text];
+        return [id,absent?.test(compact(text)) || /^(?:미명시|미기재|언급없음|명시되지않음|정보없음|미언급)$/.test(compact(text)) ? '미언급' : text];
       }));
       const mentioned = Object.values(values).filter(x => x !== '미언급');
       const durations = mentioned.map(v => amount(compact(v))?.months).filter(Boolean);
@@ -224,19 +236,55 @@
     // Keep the model's remaining statements, without inventing a replacement.
     const terms = removed.flatMap(topic => topic.split(/\s+/)).filter(word => word.length >= 2);
     const summary = removed.length ? result.summary.flatMap(s => [...sentences.segment(s)].map(part => part.segment.trim()))
-      .filter(s => !(/상충|불일치|충돌|엇갈|다릅|다르|달라|차이/.test(s) &&
+      .filter(s => !(conflictWords.test(s) &&
         (!conflicts.length || terms.some(term => s.includes(term))))) : result.summary;
     if (!summary.length && !result.common.length) fail('FORMAT');
     return {...result,conflicts,summary:summary.length ? summary : result.common.slice(0,1)};
   }
-  function restore(result,slots,names) {
+  // Display only, after validation. Do not rewrite the prompt, the input
+  // answers or the quantities used to decide whether two answers conflict.
+  const measuredUnits = {
+    도:['度','度'], 켈빈:['ケルビン','开尔文'],
+    밀리미터:['ミリメートル','毫米'], 센티미터:['センチメートル','厘米'],
+    미터:['メートル','米'], 킬로미터:['キロメートル','千米'],
+    제곱미터:['平方メートル','平方米'], 제곱킬로미터:['平方キロメートル','平方千米'],
+    세제곱미터:['立方メートル','立方米'], 리터:['リットル','升'], 밀리리터:['ミリリットル','毫升'],
+    밀리그램:['ミリグラム','毫克'], 그램:['グラム','克'], 킬로그램:['キログラム','千克'], 톤:['トン','吨'],
+    시간:['時間','小时'], 분:['分','分钟'], 초:['秒','秒'], 밀리초:['ミリ秒','毫秒'],
+    파스칼:['パスカル','帕斯卡'], 킬로파스칼:['キロパスカル','千帕'], 헥토파스칼:['ヘクトパスカル','百帕'],
+    헤르츠:['ヘルツ','赫兹'], 볼트:['ボルト','伏特'], 암페어:['アンペア','安培'],
+    와트:['ワット','瓦'], 킬로와트:['キロワット','千瓦'], 킬로와트시:['キロワット時','千瓦时'],
+    퍼센트:['%','%']
+  };
+  // Recognize a trailing particle without consuming or translating it. A
+  // different Korean word (e.g. 1분기) must not be split into a unit.
+  const unitEnd = '(?=(?:에서[는도의]?|[에으]로|으로는|에[서도는]?|[은는이가을를와과의만]|까지|부터|이?라는|이?라고|이면|이다|입니다)?(?![가-힣]))';
+  const unitAfterNumber = new RegExp('(\\p{Nd}[^\\S\\r\\n]*)('+Object.keys(measuredUnits).join('|')+')'+unitEnd,'gu');
+  const atmosphere = new RegExp('(?<![가-힣])(?:(표준|標準|标准)[ \\t]*)?(대기압|大기압|大[気气]압|기압|기[圧压]|[気气]압)'+unitEnd,'gu');
+  function reportUnits(text,language) {
+    if ((language!=='ja' && language!=='zh-CN') || !/[가-힣]/.test(text)) return text;
+    const ja = language==='ja';
+    // Protect URLs and literal code. Only known unit names are substituted,
+    // never an isolated 압 or a Korean syllable inside an unrelated word.
+    return text.split(/(https?:\/\/[^\s]+|`[^`]*`)/gu).map(part => {
+      if (/^(?:https?:\/\/|`)/.test(part)) return part;
+      return part
+        .replace(atmosphere,
+          (_,standard,unit)=>standard ? (ja?'標準大気圧':'标准大气压') :
+            ja ? (/^[대大]/.test(unit)?'大気圧':'気圧') : '大气压')
+        .replace(/(?<![가-힣])(섭씨|화씨)(?![가-힣])/gu, unit =>
+          unit==='섭씨' ? (ja?'摂氏':'摄氏') : (ja?'華氏':'华氏'))
+        .replace(unitAfterNumber,(_,number,unit)=>number+measuredUnits[unit][ja?0:1]);
+    }).join('');
+  }
+  function restore(result,slots,names,language='ko') {
     const labels = ids.slice(0,slots.length);
-    const data = checked(result,labels);
+    const data = checked(result,labels,language);
     const name = id => names[slots[labels.indexOf(id)]] || fail('FORMAT');
     // Some replies abbreviate "Answer A와 Answer C" as "Answer A와 C".
     // Only expand groups anchored by a response label. Leave source names
     // like "공고 A" and "공고 B" intact.
-    const replace = text => text.trim().replace(
+    const replace = text => reportUnits(text.trim(),language).replace(
       /(?:Answer\s+|답변\s*)([A-Z](?![A-Za-z])(?:\s*(?:와|과|및|,|·|\/|and)\s*[A-Z](?![A-Za-z]))*)/g,
       (_,group) => group.replace(/[A-Z]/g,letter => name('Answer '+letter)));
     const order = [...slots].sort((a,b) => a-b);

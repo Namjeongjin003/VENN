@@ -87,7 +87,7 @@
       field.rows = 4;
       field.autocomplete = 'off';
       field.spellcheck = false;
-      field.placeholder = settings.language==='en'?'Paste the reply from '+name:name+'의 답변을 여기에 붙여넣으세요';
+      field.placeholder = messageText('{0}의 답변을 여기에 붙여넣으세요',[name]);
       label.append(field);
       get('#cxInputs').append(label);
       return field;
@@ -119,9 +119,7 @@
   function excerptLabel(info) {
     if (!info.total) return '';
     const count = n=>n.toLocaleString('en-US');
-    return settings.language==='en'
-      ? 'Key excerpts · '+count(info.total)+' → '+count(info.sent)+' characters'
-      : '핵심 발췌 · '+count(info.total)+'자 → '+count(info.sent)+'자';
+    return messageText('핵심 발췌 · {0}자 → {1}자',[count(info.total),count(info.sent)]);
   }
   function warn(code) {
     maskButton.hidden = true;
@@ -151,10 +149,10 @@
     let changed = false;
     for (const field of chosen) {
       const privacy = window.comparisonPrivacy;
-      let masked = privacy.mask(field.value);
+      let masked = privacy.mask(field.value,t);
       // The final payload is also checked after provider names are removed.
       const cleaned = engine.clean(masked);
-      if (cleaned!==masked && privacy([cleaned])) masked = privacy.mask(cleaned);
+      if (cleaned!==masked && privacy([cleaned])) masked = privacy.mask(cleaned,t);
       if (masked===field.value) continue;
       field.value = masked;
       changed = true;
@@ -191,7 +189,7 @@
       if (check.disabled) check.checked = false;
     });
     const chosen = selected();
-    get('#cxCount').textContent = chosen.length+' / '+labels.length+(settings.language==='en'?' selected':' 선택');
+    get('#cxCount').textContent = messageText('{0} / {1} 선택',[chosen.length,labels.length]);
     get('#cxQuestion').textContent = '';
     get('#cxAnswers').replaceChildren();
     get('#cxExcerpt').hidden = true;
@@ -300,7 +298,7 @@
           const row = tbody.insertRow();
           row.append(element('th','',topic));
           for (const val of values) row.append(element('td',val === '미언급' ? 'cx-sub' : '',val==='미언급'?t(val):val));
-          lines.push([topic,...values].join(' | '));
+          lines.push([topic,...values.map(val=>val==='미언급'?t(val):val)].join(' | '));
         }
         wrap.append(table);
         card.append(wrap);
@@ -334,6 +332,9 @@
       if (!request) throw Error('FEW');
       const info = {};
       const wire = makeWire(request,info);
+      // Keep the original Korean request shape. The language is metadata,
+      // separate from the user's question and the shuffled answers.
+      if (settings.language !== 'ko') wire.language = settings.language;
       previous = request.slots;
       phase('busy');
       let response;
@@ -350,7 +351,7 @@
         throw Error(body?.error || 'INVALID');
       }
       if (body?.result && Object.hasOwn(body.result,'questions')) throw Error('INVALID');
-      const result = engine.restore(body?.result,request.slots,labels);
+      const result = engine.restore(body?.result,request.slots,labels,settings.language);
       if (task !== controller || !drawer.open) return;
       report(result,body.model || 'Gemini',info);
       phase('report');

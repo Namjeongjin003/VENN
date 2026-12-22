@@ -360,7 +360,7 @@ class Panel {
       // in persistent storage, or in a message to a different provider.
       const list = $('#previousList');
       list.value = message.text;
-      if (list.selectedIndex === -1) list.add(new Option((settings.language==='en'?'Draft ':'입력 ') + (list.length + 1), message.text, false, true));
+      if (list.selectedIndex === -1) list.add(new Option(messageText('입력 {0}',[list.length+1]), message.text, false, true));
       list.hidden = list.length < 2;
       list.onchange();
       $('#recoverDraft').hidden = false;
@@ -461,6 +461,7 @@ providers.forEach((provider, i) => allPanels.push(new Panel(provider, i)));
 layoutPanels();
 setupPanelDrag();
 function updatePanelLabels() {
+  Array.from($('#previousList').options).forEach((option,i)=>{option.text=messageText('입력 {0}',[i+1]);});
   for(const p of allPanels){
     for(const btn of p.root.querySelectorAll('[data-icon]')){
       const label=btn.dataset.icon==='expand' && p.root.classList.contains('wide') ? '나란히 보기' : btn.dataset.label;

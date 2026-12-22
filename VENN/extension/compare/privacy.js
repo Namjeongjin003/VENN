@@ -85,7 +85,7 @@
     return spans;
   }
   detect.categories = raw => [...new Set(privateRanges(normalized(raw)).map(r=>r.label))];
-  detect.mask = raw => {
+  detect.mask = (raw,translate = value=>value) => {
     const text=normalized(raw);
     const spans=privateRanges(text);
     if (!spans.length) return raw;
@@ -106,7 +106,7 @@
     }
     let result='', cursor=0;
     for (const {start,end,label} of spans) {
-      result+=raw.slice(cursor,start)+markers[label];
+      result+=raw.slice(cursor,start)+translate(markers[label]);
       cursor=end;
     }
     return result+raw.slice(cursor);

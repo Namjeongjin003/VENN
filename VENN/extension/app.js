@@ -170,7 +170,7 @@ function listPrompts() {
     edit.onclick = () => editPrompt(index);
     const remove = icon(element('button','icon'),'delete',title + ' ' +t('삭제'));
     remove.onclick = () => {
-      if (!confirm(settings.language==='en'?'Delete “'+title+'”?':'‘' + title + '’ 프롬프트를 삭제할까요?')) return;
+      if (!confirm(messageText('‘{0}’ 프롬프트를 삭제할까요?',[title]))) return;
       const next = prompts.filter((_, i) => i !== index);
       if (write('prompts', next)) { prompts = next; listPrompts(); }
     };

@@ -97,7 +97,7 @@ let settings = {
   theme:['dark','system'].includes(prefs.theme) ? prefs.theme : 'light',
   hotkey:prefs.hotkey==='ctrl' ? 'ctrl' : 'enter',
   claudeAuto:prefs.claudeAuto!==false,
-  language:prefs.language==='en'?'en':'ko',
+  language:['en','ja','zh-CN','es','pt-BR','fr','de'].includes(prefs.language)?prefs.language:'ko',
   order:Array.isArray(prefs.order) && prefs.order.length===3 && providerIds.every(id=>prefs.order.includes(id)) ? prefs.order : providerIds.slice(),
   off:providerIds.includes(prefs.off)?prefs.off:null
 };
@@ -110,10 +110,10 @@ function applySettings() {
   const active=visibleProviders(), en=settings.language==='en';
   const manual=!demo && !settings.claudeAuto && settings.off!=='claude';
   const dest=active.filter(p=>!manual||p.id!=='claude').map(p=>p.name).join(en?' & ':' · ');
-  const label=manual ? (en?'Send to '+dest+' · Copy for Claude':dest+' 전송 및 Claude 복사 준비') :
-    settings.off ? (en?'Send to '+dest:dest+' 동시 전송') : t('동시에 전송');
-  $('#question').placeholder = compactComposer.matches ? (en?'Question':'질문 입력') :
-    settings.off ? (manual ? label : en?'Ask '+dest:dest+'에게 물어보세요') :
+  const label=manual ? messageText('{0} 전송 및 Claude 복사 준비',[dest]) :
+    settings.off ? messageText('{0} 동시 전송',[dest]) : t('동시에 전송');
+  $('#question').placeholder = compactComposer.matches ? t('질문 입력') :
+    settings.off ? (manual ? label : messageText('{0}에게 물어보세요',[dest])) :
     t(manual?'공통 질문을 입력하세요':'AI에게 동시에 물어보세요.');
   const sendLabel = settings.instructions ? label+' · '+t('공통 답변 지침 포함') : label;
   $('#send').title = sendLabel + ' (' + (settings.hotkey === 'ctrl' ? 'Ctrl + ' : '') + 'Enter)';
@@ -163,7 +163,7 @@ async function launchWindow() {
   }finally{popup.disabled=false;await detectWindow();}
 }
 popup.onclick=async()=>{
-  if (demo) return toast(settings.language==='en'?'Open the installed extension to use pop-up mode.':'팝업 모드는 설치한 VENN에서 사용할 수 있어요.');
+  if (demo) return toast('팝업 모드는 설치한 VENN에서 사용할 수 있어요.');
   if(popup.disabled)return;
   popup.disabled=true;
   try {
@@ -182,7 +182,7 @@ popup.onclick=async()=>{
       }else await chrome.windows.create({type:'normal',tabId:tab.id,focused:true});
     }else await openPopup(tab);
   }catch{
-    toast(settings.language==='en'?'Could not move this tab. Try again.':'창을 옮기지 못했어요. 다시 시도해 주세요.');
+    toast('창을 옮기지 못했어요. 다시 시도해 주세요.');
   }finally{popup.disabled=false;await detectWindow();}
 };
 document.querySelectorAll('[data-icon]').forEach(button => icon(button));
@@ -209,19 +209,19 @@ if (demo && location.hash !== '#preview') {
       /\bEdg\//.test(navigator.userAgent)) {
     $('#installBrowser').textContent = 'Edge';
     address.textContent = 'edge://extensions';
-    $('#installUnpacked').textContent = '압축 풀린 파일 로드(Load unpacked)';
+    $('#installUnpacked').textContent = t('압축 풀린 파일 로드(Load unpacked)');
   }
   $('#previewOnly').onclick = () => $('#install').close();
   $('#copyExtensions').onclick = async () => {
     try {
       await navigator.clipboard.writeText(address.textContent);
-      $('#copyExtensions').textContent = '복사 완료';
+      $('#copyExtensions').textContent = t('복사 완료');
     } catch {
       const range = document.createRange();
       range.selectNodeContents(address);
       getSelection().removeAllRanges();
       getSelection().addRange(range);
-      $('#copyExtensions').textContent = 'Ctrl + C로 복사';
+      $('#copyExtensions').textContent = t('Ctrl + C로 복사');
     }
   };
   $('#install').showModal();
@@ -244,7 +244,7 @@ function reposition(id,target){
   agentOrder.querySelector('[data-agent="'+id+'"]').focus();
 }
 function renderOrder(){
-  const en=langSelect.value==='en';
+  const lang=langSelect.value;
   const list=[];
   orderDraft.forEach((id,index)=>{
     const {name}=providers.find(p=>p.id===id);
@@ -263,11 +263,11 @@ function renderOrder(){
     toggle.type='checkbox';toggle.setAttribute('role','switch');
     toggle.checked=offDraft!==id;
     toggle.disabled=!!offDraft && toggle.checked;
-    toggle.setAttribute('aria-label',en?'Show '+name:name+' 표시');
+    toggle.setAttribute('aria-label',messageText('{0} 표시',[name],lang));
     toggle.onchange=()=>{offDraft=toggle.checked?null:id;renderOrder();agentOrder.querySelector('[data-agent="'+id+'"] input').focus();};
     function arrow(direction){
       const prev=direction<0;
-      const label=en?(prev?'Move left':'Move right'):(prev?'왼쪽으로':'오른쪽으로');
+      const label=t(prev?'왼쪽으로':'오른쪽으로',lang);
       const btn=icon(element('button','icon'),prev?'left':'right',name+' · '+label);
       btn.type='button';
       btn.disabled=!orderDraft[index+direction];
@@ -289,7 +289,7 @@ function renderOrder(){
     list.push(card);
   });
   agentOrder.replaceChildren(...list);
-  $('#agentHint').textContent=offDraft?(en?'Keep at least two agents on. The hidden agent receives nothing.':'최소 두 곳은 켜 두세요. 끈 곳에는 질문과 파일을 보내지 않아요.'):
+  $('#agentHint').textContent=offDraft?t('최소 두 곳은 켜 두세요. 끈 곳에는 질문과 파일을 보내지 않아요.',lang):
     t('화살표로 순서를 바꾸고, 스위치로 한 곳을 끌 수 있어요.',langSelect.value);
   $('#claudeAuto').disabled=offDraft==='claude';
 }

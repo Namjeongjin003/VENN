@@ -319,6 +319,10 @@ dialog p { line-height: 1.8; word-break: keep-all }
 #preferences i { width:18px; height:18px; display:inline-flex; color:var(--sub) }
 #preferences select { width:48%; padding:7px 9px; font-size:13px; font-weight:500 }
 #preferences .help { font-size:12px; line-height:1.55; word-break:keep-all }
+/* Japanese and Chinese can wrap between characters without spaces. */
+html:is(:lang(ja),:lang(zh)) :is(dialog p, #preferences .help, #install ol, .notice span) {
+  word-break:normal; overflow-wrap:anywhere;
+}
 #preferences .actions { padding:15px 0 0; margin-top:16px; border-top:1px solid var(--edge) }
 #recoverDraft { margin-right:auto; padding:8px 4px; font-size:12px; color:var(--link) }
 #preferences .primary { min-width:92px }
