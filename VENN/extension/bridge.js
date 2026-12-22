@@ -17,6 +17,32 @@
     getComputedStyle(node).visibility !== 'hidden';
   const enabled = node => visible(node) && !node.matches(':disabled,[aria-disabled=true],[readonly]');
   const find = (selector, root = document) => [...root.querySelectorAll(selector)].find(visible);
+  // A guest composer can be fully editable. Trust the site's visible sign-in
+  // controls, never the wording of a conversation, prompt or search result.
+  const ignoreAuth = '[hidden],[inert],[aria-hidden=true],article,[contenteditable=true],'+
+    '[data-message-author-role],[data-turn],[data-testid="user-message"],[data-testid="assistant-message"],'+
+    'user-query,model-response,message-content,.markdown,.standard-markdown,.font-claude-response,.font-user-message,'+
+    'a[href^="/c/"],a[href^="/chat/"],a[href^="/app/"],[data-test-id="conversation"]';
+  const loginLabel = /^(?:로그인(?:하기)?|log\s*in|sign\s*in)$/i;
+  const loginFields = 'form input[type=email],form input[type=password]';
+  const authControls = 'button,a[href],[role=button],[role=link],'+loginFields;
+  function accessIssue() {
+    if (find('#challenge-running, #challenge-stage, #challenge-form')) return 'verify';
+    if (/^\/(?:login|sign-in|signin|auth)(?:\/|$)/i.test(location.pathname)) return 'login';
+    for (const el of document.querySelectorAll(authControls)) {
+      const auth = el.matches(loginFields+',[data-testid="login-button"],[data-test-id="login-button"]') ||
+        [el.getAttribute('aria-label'),el.getAttribute('title'),el.textContent].some(label=>label && loginLabel.test(label.trim())) ||
+        (el.tagName==='A' && ((el.origin===location.origin && /^\/(?:auth\/)?(?:login|sign-in|signin)(?:\/|$)/i.test(el.pathname)) ||
+          (gemini && el.hostname==='accounts.google.com' && /^\/(?:ServiceLogin|signin)(?:\/|$)/i.test(el.pathname))));
+      if (auth && !el.closest(ignoreAuth) && visible(el)) return 'login';
+    }
+    return null;
+  }
+  class AccessError extends Error {}
+  function checkAccess() {
+    const issue = accessIssue();
+    if (issue) throw new AccessError(issue);
+  }
   async function until(test, ms) {
     const deadline = Date.now() + ms;
     do {
@@ -380,6 +406,7 @@
   async function dropOnGemini(input,transfer,url,previous) {
     input.focus({preventScroll:true});
     for(const type of ['dragenter','dragover','drop']) {
+      checkAccess();
       const target=editor();
       if(!target || location.href!==url || editorText(target)!==previous || isBusy() ||
           hasExistingFiles(target) || geminiUploadDialog())return false;
@@ -446,6 +473,7 @@
     };
     let prompted=false, deadline=Date.now()+60000;
     for(const batch of groups) {
+      checkAccess();
       const target=editor();
       if(!target || location.href!==url || editorText(target)!==previous || isBusy())return 'edited';
       if(names.length && hasAttachments()!==true)return 'upload';
@@ -458,6 +486,7 @@
       } else if (!picker) {
         if (!(gpt || gemini) || !batch.every(isPhoto))return 'unsupported';
         target.focus({preventScroll:true});
+        checkAccess();
         target.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,composed:true,clipboardData:transfer}));
       } else {
         picker.files=transfer.files;
@@ -467,6 +496,7 @@
       }
       let stableSince=0, complete=false;
       while(Date.now()<deadline){
+        checkAccess();
         if(location.href!==url)return 'edited';
         // Wait for the user's decision. Never click a consent control.
         if (geminiUploadDialog()) {
@@ -474,7 +504,7 @@
           prompted=true;
           stableSince=0;
           notify('UPLOAD_CONFIRMATION',{id,waiting:true});
-          const closed=await until(()=>!geminiUploadDialog(),90000);
+          const closed=await until(()=>{checkAccess();return !geminiUploadDialog();},90000);
           if(!closed)return 'consent';
           notify('UPLOAD_CONFIRMATION',{id,waiting:false});
           deadline=Date.now()+60000;
@@ -493,8 +523,10 @@
     return hasAttachments;
   }
   async function submit({id, text, files, turn}) {
+    checkAccess();
     if (isBusy()) return 'busy';
     let input = await until(editor, 6600);
+    checkAccess();
     if (!input) return 'missing';
     const startURL = location.href;
     if (hasExistingFiles(input)) return 'attached';
@@ -503,6 +535,7 @@
     const previous = editorText(input);
     const restored = Boolean(normalize(previous));
     if (restored && !await holdInitial(id, previous)) return 'draft';
+    checkAccess();
     const safeToFill = () => input.isConnected && editor() === input &&
       (editorText(input) === previous || (gemini && !restored && !draft(input))) && (!restored || (chatHome() && !edited && previous === initialText));
     if (!safeToFill() || isBusy()) return 'edited';
@@ -527,6 +560,7 @@
       if (!hasAttachments && hasExistingFiles(input)) return 'attached';
     }
     if (!safeToFill() || isBusy()) return 'edited';
+    checkAccess();
     if(hasAttachments && hasAttachments()!==true)return 'upload';
     initialText = '';
     // A single-line HTML input silently strips LF. Preserve line boundaries
@@ -536,6 +570,7 @@
     await delay(140);
     const expected = normalize(content);
     const button = await until(() => {
+      checkAccess();
       const current=editor();
       if (!input.isConnected && (hasAttachments || geminiLines) && current) input=current;
       if (!input.isConnected || current!==input || location.href!==startURL || !matchesPrompt(input,expected) || isBusy()) return null;
@@ -544,6 +579,7 @@
       return sendButton(input);
     }, 6800);
     if (!button) return !matchesPrompt(input,expected) ? 'edited' : 'button';
+    checkAccess();
     comparisonTurn.markSubmission(turn);
     button.click();
     // A click alone isn't confirmation. Don't retry when state is ambiguous.
@@ -555,17 +591,15 @@
   // A loaded frame may still be a sign-in or verification page. Only report
   // readiness when this document has an actual, editable chat composer.
   let previousState;
-  function reportState(force = false) {
-    let state = 'loading';
-    const input = editor();
+  function reportState(force = false, checkId) {
+    let state = accessIssue() || 'loading';
+    const input = state === 'loading' && editor();
     if (input) {
       rememberInitial(input);
       state = 'ready';
     }
-    else if (document.querySelector('iframe[src*="challenges.cloudflare.com"], #challenge-running, #challenge-stage, #challenge-form, .cf-turnstile')) state = 'verify';
-    else if (/^\/(login|sign-in|signin|auth)(\/|$)/i.test(location.pathname) ||
-        find('form input[type=email], form input[type=password], a[href*="/login"]')) state = 'login';
-    if (force || previousState !== state) notify('PANEL_STATE', {state});
+    else if (state === 'loading' && document.querySelector('iframe[src*="challenges.cloudflare.com"], .cf-turnstile')) state = 'verify';
+    if (force || previousState !== state) notify('PANEL_STATE', {state, checkId});
     previousState = state;
   }
   function watchEditor() {
@@ -580,7 +614,7 @@
       hold.done(msg.ok === true);
       return;
     }
-    if (msg?.type === 'CHECK_PANEL') { reportState(true); return; }
+    if (msg?.type === 'CHECK_PANEL') { reportState(true, msg.checkId); return; }
     if (msg?.type === 'REQUEST_RELOAD' && event.ports.length === 1) {
       // Only this frame knows the current conversation URL. Keep it here.
       const port = event.ports[0];
@@ -616,7 +650,7 @@
     working = true;
     let result = 'unknown';
     try { result = await submit(msg); }
-    catch { result = 'unknown'; }
+    catch (error) { result = error instanceof AccessError ? error.message : 'unknown'; }
     finally {
       working = false;
       notify('PANEL_RESULT', {id:msg.id, result});

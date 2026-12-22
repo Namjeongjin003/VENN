@@ -37,6 +37,12 @@ const connectionIssues = {
   login: ['로그인 필요', '새 탭에서 로그인한 뒤 다시 연결하세요.'],
   missing: ['연결 확인', '입력창을 찾지 못했어요. 로그인과 연결을 확인하세요.']
 };
+// Only open fixed, first-party sign-in pages, never a link supplied by chat content.
+const signInPages = {
+  chatgpt: 'https://chatgpt.com/auth/login',
+  gemini: 'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fgemini.google.com%2Fapp',
+  claude: 'https://claude.ai/login'
+};
 const allPanels = [];
 const panels = []; // Only enabled panels, in the current visual order.
 function layoutPanels(){
@@ -158,7 +164,7 @@ class Panel {
     this.get('.external').href = this.url;
     this.get('.login').href = this.url;
     this.get('.reconnect').onclick = () => {
-      if (this.pending || this.manual || this.refreshing) return;
+      if (this.pending || this.refreshing || (this.manual && this.state !== 'login')) return;
       // Reload this provider only. Preserve a failed request for a manual retry,
       // but never resubmit anything simply because a user signed in.
       this.frame = null;
@@ -191,16 +197,24 @@ class Panel {
     this.statusLabel=label;
     this.get('.status').textContent = t(label);
     this.get('.status').dataset.kind = kind;
+    this.get('.status').classList.toggle('needs-login', label === '로그인 필요');
+  }
+  updateSiteLink() {
+    const login = this.state === 'login';
+    const link = this.get('.login');
+    link.textContent = t(login ? '로그인하기' : '사이트 열기');
+    link.href = login ? signInPages[this.id] : this.url;
   }
   showNotice(text, request, retry = false, reconnect = false) {
     this.connectionNotice = reconnect;
     this.last = request;
     this.noticeLabel=text;
     this.get('.notice span').textContent = t(text);
+    this.updateSiteLink();
     this.get('.login').hidden = this.get('.reconnect').hidden = !reconnect;
     this.get('.reconnect').disabled = false;
     this.get('.retry').hidden = !retry;
-    this.get('.copy').hidden = !request?.text;
+    this.get('.copy').hidden = !request?.text || this.state === 'login';
     this.notice.hidden = false;
   }
   closeNotice() {
@@ -231,7 +245,7 @@ class Panel {
     };
     const loaded = () => {
       finish();
-      if (!this.manual) frame.contentWindow.postMessage({type:'CHECK_PANEL'},this.origin);
+      frame.contentWindow.postMessage({type:'CHECK_PANEL'},this.origin);
     };
     let timer = setTimeout(()=>finish('연결 상태를 확인한 뒤 다시 시도하세요.'),2500);
     port1.onmessage = ({data}) => {
@@ -273,7 +287,7 @@ class Panel {
     this.frame.tabIndex = this.root.classList.contains('active') ? 0 : -1;
     this.frame.inert = this.frame.tabIndex === -1;
     this.content.replaceChildren(this.frame);
-    if (this.manual) return;
+    if (this.manual && this.state !== 'login') return;
     this.connection('loading');
   }
   reveal() {
@@ -301,15 +315,28 @@ class Panel {
     this.status('미리보기', 'ok');
     return true;
   }
-  connection(state) {
-    if (this.manual) return;
+  connection(state, checkId) {
     clearTimeout(this.timer);
+    const wasLoading = this.state === 'loading';
     this.state = state;
+    if (this.manual && state !== 'login' && state !== 'loading') {
+      this.status('직접 전송','manual');
+      if (this.connectionNotice && this.last) this.showNotice('질문을 복사한 뒤 직접 전송하세요.',this.last);
+      else if (this.connectionNotice) this.closeNotice();
+      return;
+    }
     if (state === 'loading') {
       if (!this.pending) this.status('연결 중', 'busy');
       this.timer = setTimeout(() => this.connection('missing'), 12000);
     } else if (state === 'ready') {
-      if (this.pending) return this.dispatch();
+      if (this.pending) {
+        if (this.pending.posted) return;
+        // A periodic readiness update may predate sign-out. Require a fresh
+        // check for this request before passing any text or files to the frame.
+        if (checkId === this.pending.id) return this.dispatch();
+        if (wasLoading) this.checkBeforeSend();
+        return;
+      }
       this.status('연결됨', 'ok');
       if (this.connectionNotice) {
         if (this.last) this.showNotice('연결됐어요. 이전 질문을 이곳에만 보낼 수 있어요.', this.last, true);
@@ -322,11 +349,11 @@ class Panel {
       }
       const [label, help] = connectionIssues[state];
       this.status(label, 'error');
-      if (this.notice.hidden || this.connectionNotice) this.showNotice(help, this.last, false, true);
+      if (state === 'login' || this.notice.hidden || this.connectionNotice) this.showNotice(help, this.last, false, true);
     }
   }
   receive(message) {
-    if (this.manual) return;
+    if (this.manual && message.type !== 'PANEL_STATE') return;
     if (message.type === 'HOLD_INITIAL' && this.id === 'chatgpt' && this.pending?.posted &&
         message.id === this.pending.id && typeof message.text === 'string' && message.text) {
       // Keep a recoverable copy in this tab. Never put it in the common prompt,
@@ -354,11 +381,14 @@ class Panel {
       return;
     }
     if (message.type === 'PANEL_STATE' && ['loading','ready','login','verify'].includes(message.state)) {
-      this.connection(message.state);
+      this.connection(message.state, message.checkId);
     }
     if (message.type === 'PANEL_RESULT' && message.id === this.pending?.id && this.pending) {
       this.finish(message.result);
     }
+  }
+  checkBeforeSend() {
+    this.frame.contentWindow.postMessage({type:'CHECK_PANEL', checkId:this.pending.id}, this.origin);
   }
   dispatch() {
     const job = this.pending;
@@ -390,6 +420,11 @@ class Panel {
   }
   async deliver(request) {
     if (this.root.hidden || !request || this.pending || this.refreshing) return false;
+    if (this.state === 'login') {
+      this.last = request;
+      this.connection('login');
+      return false;
+    }
     this.closeNotice();
     this.reveal();
     if (demo) return this.simulate(request);
@@ -405,7 +440,7 @@ class Panel {
       this.pending = { id: crypto.randomUUID(), request, resolve, posted: false,
         timer: setTimeout(() => this.finish('missing'), 10500) };
       if (Object.hasOwn(connectionIssues, this.state)) this.finish(this.state);
-      else this.frame.contentWindow.postMessage({type:'CHECK_PANEL'}, this.origin);
+      else this.checkBeforeSend();
     });
   }
 }
@@ -433,6 +468,7 @@ function updatePanelLabels() {
       btn.setAttribute('aria-label',btn.title);
     }
     p.get('.status').textContent=t(p.statusLabel);
+    p.updateSiteLink();
     if(!p.notice.hidden)p.get('.notice span').textContent=t(p.noticeLabel);
   }
 }
@@ -452,7 +488,10 @@ document.addEventListener('preferences-updated',({detail:old})=>{
         pane.connection('loading');
         pane.frame.contentWindow.postMessage({type:'CHECK_PANEL'},pane.origin);
       }
-    } else if(pane.manual) pane.status('직접 전송','manual');
+    } else if(pane.manual) {
+      if(pane.frame) pane.frame.contentWindow.postMessage({type:'CHECK_PANEL'},pane.origin);
+      else pane.status('직접 전송','manual');
+    }
   }
 });
 if (!demo) {
@@ -470,6 +509,7 @@ if (!demo) {
   document.addEventListener('preferences-updated', ({detail:old}) => {
     if(old.claudeAuto===settings.claudeAuto || settings.off==='claude')return;
     const claude = panels.find(p => p.id === 'claude');
+    if (claude.state === 'login') return claude.connection('login');
     if (claude.manual) {
       claude.status('직접 전송', 'manual');
       if (claude.connectionNotice && claude.last) claude.showNotice('질문을 복사한 뒤 직접 전송하세요.', claude.last);

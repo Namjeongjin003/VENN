@@ -259,7 +259,7 @@
       const reply = turns[i];
       field.value = reply?.answer || '';
       checks[i].checked = !!field.value;
-      if (!field.value) unavailable.push(labels[i]+' · '+t(states[reply?.state] || '답변 미확인'));
+      if (!field.value) unavailable.push(labels[i]+' · '+t(panels[i]?.state==='login' ? '로그인 필요' : states[reply?.state] || '답변 미확인'));
     });
     status.textContent = snapshot.different ? t('같은 질문을 찾지 못했어요. 두 곳 이상에서 같은 대화를 열거나 직접 붙여넣으세요.') :
       !prompt.value ? t('직접 붙여넣어 비교할 수도 있습니다.') :

@@ -116,6 +116,10 @@ composer.onsubmit = async event => {
   icon(send, 'spinner', t('전송 중')).classList.add('loading');
   try {
     await frameSetup;
+    if (!demo && panels.every(p=>p.state==='login')) {
+      panels.forEach(p=>p.connection('login'));
+      return toast('전송하려면 먼저 로그인하세요.');
+    }
     if (!demo) {
       request.turn = crypto.randomUUID();
       comparisonTurn.begin(request.turn, request.text);
@@ -125,7 +129,7 @@ composer.onsubmit = async event => {
       question.value = '';
       files.length = 0;
     } else {
-      toast('전송을 확인할 수 없어요. 각 패널을 확인하세요.');
+      toast(panels.every(p=>p.state==='login') ? '전송하려면 먼저 로그인하세요.' : '전송을 확인할 수 없어요. 각 패널을 확인하세요.');
     }
   } finally {
     sending = false;

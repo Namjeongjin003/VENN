@@ -284,8 +284,12 @@ dialog p { line-height: 1.8; word-break: keep-all }
 }
 @container (max-width: 285px) {
   .active .toolbar .status { font-size: 0; gap: 0; margin-left: 6px }
+  .active .toolbar:has(.needs-login) strong { display: none }
 }
+.active .toolbar .status.needs-login { font-size: 11px; gap: 5px; word-break: keep-all; line-height: 1.25 }
+.needs-login::before { flex-shrink: 0 }
 @container (max-width: 220px) {
+  .active .toolbar .status.needs-login::before { display: none }
   .active .toolbar strong { display: none }
   .active .toolbar .icon { width: 25px }
 }
