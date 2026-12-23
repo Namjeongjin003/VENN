@@ -11,7 +11,7 @@
   if (location.protocol === 'chrome-extension:' || location.protocol === 'file:') {
     let current;
     function ask(panel,turn,hash,signal) {
-      const recover = turn!=='manual' && panel.id==='chatgpt' && panel.unconfirmedTurn===turn;
+      const recover = turn!=='manual' && panel.unconfirmedTurn===turn;
       const eligible = () => turn==='manual' ? !current && panel.root.classList.contains('active') :
         current?.turn===turn && (recover
           ? panel.unconfirmedTurn===turn && !panel.pending && panel.state==='ready'
@@ -96,8 +96,9 @@
   const controls = 'button,[role=button],[role=toolbar],.sr-only,.cdk-visually-hidden,model-thoughts,thinking-panel,[data-testid=thinking-block],[data-testid=thinking-summary],.thoughts-container,.response-footer,feedback-buttons';
   const visible = n=>!n.closest(excluded) && (n.checkVisibility({visibilityProperty:true,opacityProperty:true}) ||
     (getComputedStyle(n).display==='contents' && [...n.children].some(el=>el.getClientRects().length)));
-  function lastUser() {
-    const all = [...document.querySelectorAll(profile.user)].filter(visible);
+  const visibleUsers = () => [...document.querySelectorAll(profile.user)].filter(visible);
+  const countQuestions = nodes => nodes.filter(n=>!n.parentElement?.closest(profile.user)).length;
+  function lastUser(all=visibleUsers()) {
     const leaf = all.at(-1);
     return leaf && all.find(n=>n.contains(leaf));
   }
@@ -205,7 +206,7 @@
     if (location.hostname!=='gemini.google.com') return text.trim();
     return text.replace(/(?:Gemini는 AI이며[\s\S]{0,140}?실수를 할 수 있습니다\.?|Gemini can make mistakes[^\n]{0,140})\s*(?:개인\s*정보 보호 및 Gemini|Your privacy (?:and|&) Gemini)?\s*$/i,'').trim();
   }
-  let previous, submission, oldMarkers, oldMessageId;
+  let previous, submission, oldMarkers, oldMessageId, oldQuestionCount;
   function messageId(node) {
     return node?.closest('[data-message-id]')?.dataset.messageId ||
       node?.querySelector('[data-message-id]')?.dataset.messageId ||
@@ -213,8 +214,9 @@
   }
   async function snapshot(msg,busy) {
     if (busy()) return {state:'busy'};
-    if (msg.recover && (!gpt || submission!==msg.turn)) return {state:'missing'};
-    let user = lastUser();
+    if (msg.recover && (submission!==msg.turn || !msg.hash)) return {state:'missing'};
+    const users = visibleUsers();
+    let user = lastUser(users);
     let heading = chatHeadings();
     // A newer compact turn can follow a normal one, or vice versa.
     if (user && heading) {
@@ -223,8 +225,16 @@
     }
     const anchor=user || heading?.user;
     if (!anchor) return {state:'missing'};
-    if (submission===msg.turn && (previous?.deref()===anchor || oldMarkers?.has(anchor) ||
-        (oldMessageId && messageId(anchor)===oldMessageId))) return {state:msg.recover?'missing':'mismatch'};
+    if (submission===msg.turn) {
+      const prior = previous?.deref();
+      const id = (gpt || msg.recover) && messageId(anchor);
+      const seen = (gpt || msg.recover) && (oldMarkers.has(anchor) || (id && id===oldMessageId));
+      if (prior===anchor || seen) return {state:msg.recover?'missing':'mismatch'};
+      // Re-rendering an ID-less conversation may replace every DOM node.
+      // Without a prior marker or comparable IDs, require a new question row.
+      if (msg.recover && !gpt && previous && !prior?.isConnected &&
+          !(id && oldMessageId) && countQuestions(users)<=oldQuestionCount) return {state:'missing'};
+    }
     const question = heading?.question || (user && contents(user,profile.prompt));
     if (!msg.hash) return {state:'prompt',prompt:question};
     const paired = heading?.question && await digest(heading.question)===msg.hash;
@@ -241,6 +251,8 @@
     const following = [...document.querySelectorAll(profile.reply)].filter(el=>
       visible(el) && !el.closest(controls) && !anchor.contains(el) && !el.contains(anchor) && after(anchor,el));
     const nodes = outermost(following);
+    // A remounted question must not make an existing reply look new.
+    if (msg.recover && !gpt && following.some(el=>oldMarkers.has(el))) return {state:'missing'};
     if (nodes.some(generating)) return {state:'busy'};
     let answer = trimSiteText(nodes.map(n=>contents(n,profile.body)).filter(Boolean).join('\n\n'));
     if (!answer && paired) {
@@ -260,19 +272,20 @@
     markSubmission(turn) {
       // A DOM identity guard only: do not read any question or answer on send.
       submission = turn;
-      const node = lastUser();
+      const users = visibleUsers();
+      const node = lastUser(users);
+      if (!gpt) oldQuestionCount = countQuestions(users);
       previous = node ? new WeakRef(node) : null;
-      if (gpt) {
-        oldMarkers = new WeakSet(document.querySelectorAll(profile.user+','+headingsSelector));
-        oldMessageId = messageId(node);
-      }
+      const markers = profile.user+','+(gpt ? headingsSelector : profile.reply);
+      oldMarkers = new WeakSet(document.querySelectorAll(markers));
+      oldMessageId = messageId(node);
     },
     async readFrame(msg,busy) {
       if (typeof msg.turn !== 'string' || (!(msg.turn==='manual' && msg.hash===null) &&
           !/^[0-9a-f]{64}$/.test(msg.hash))) return {state:'missing'};
       let first = await snapshot(msg,busy);
       // Only while reading a requested comparison. Never resend or poll a site.
-      if (gpt && msg.hash && first.state==='missing') {
+      if ((gpt || msg.recover) && msg.hash && first.state==='missing') {
         for (const delay of [350,750]) {
           await new Promise(resolve=>setTimeout(resolve,delay));
           first = await snapshot(msg,busy);

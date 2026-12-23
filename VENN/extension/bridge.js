@@ -587,8 +587,7 @@
     const changed = await until(() => isBusy() || !input.isConnected || !draft(input), 3500);
     // Keep a click with a late acknowledgement eligible for a read-only
     // comparison. Never infer success on time alone or click again.
-    if (gpt && !changed) return 'unconfirmed';
-    return changed ? 'submitted' : 'unknown';
+    return changed ? 'submitted' : 'unconfirmed';
   }
 
   function notify(type, extra = {}) { parent.postMessage({type, ...extra}, host); }

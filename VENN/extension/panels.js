@@ -419,7 +419,7 @@ class Panel {
     this.pending = null;
     this.get('.refresh').disabled = this.get('.reset').disabled = false;
     clearTimeout(job.timer);
-    if (this.id === 'chatgpt' && result === 'unconfirmed') {
+    if (result === 'unconfirmed') {
       this.unconfirmedTurn = job.request.turn;
       result = 'unknown';
     }
@@ -436,7 +436,7 @@ class Panel {
     job.resolve(success);
   }
   confirmFromComparison(turn) {
-    if (this.id !== 'chatgpt' || this.unconfirmedTurn !== turn || this.pending) return;
+    if (this.unconfirmedTurn !== turn || this.pending) return;
     this.unconfirmedTurn = null;
     this.turn = turn;
     if (this.last?.turn === turn && this.noticeLabel === failures.unknown) this.closeNotice();
