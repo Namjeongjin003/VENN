@@ -23,7 +23,24 @@
     '[data-message-author-role],[data-turn],[data-testid="user-message"],[data-testid="assistant-message"],'+
     'user-query,model-response,message-content,.markdown,.standard-markdown,.font-claude-response,.font-user-message,'+
     'a[href^="/c/"],a[href^="/chat/"],a[href^="/app/"],[data-test-id="conversation"]';
-  const loginLabel = /^(?:로그인(?:하기)?|log\s*in|sign\s*in)$/i;
+  // Provider language can differ from VENN's own language. Match the entire
+  // control label, never a substring such as "Sign in history".
+  const loginLabels = new Set([
+    '로그인','로그인하기','로그인 하기',
+    'log in','login','log-in','sign in','signin','sign-in',
+    'ログイン','ログインする','サインイン',
+    '登录','登入','登錄','登陆',
+    'iniciar sesión','iniciar sesion','inicia sesión','acceder',
+    'entrar','fazer login','faça login','iniciar sessão',
+    'se connecter','connexion',
+    'anmelden','einloggen','jetzt anmelden'
+  ]);
+  function isLoginLabel(label) {
+    if (!label || label.length > 96) return false;
+    const text = label.normalize('NFKC').replace(/[\u200B-\u200F\uFEFF]/g,'')
+      .trim().replace(/\s+/g,' ').toLowerCase();
+    return loginLabels.has(text);
+  }
   const loginFields = 'form input[type=email],form input[type=password]';
   const authControls = 'button,a[href],[role=button],[role=link],'+loginFields;
   function accessIssue() {
@@ -31,7 +48,7 @@
     if (/^\/(?:login|sign-in|signin|auth)(?:\/|$)/i.test(location.pathname)) return 'login';
     for (const el of document.querySelectorAll(authControls)) {
       const auth = el.matches(loginFields+',[data-testid="login-button"],[data-test-id="login-button"]') ||
-        [el.getAttribute('aria-label'),el.getAttribute('title'),el.textContent].some(label=>label && loginLabel.test(label.trim())) ||
+        [el.getAttribute('aria-label'),el.getAttribute('title'),el.textContent].some(isLoginLabel) ||
         (el.tagName==='A' && ((el.origin===location.origin && /^\/(?:auth\/)?(?:login|sign-in|signin)(?:\/|$)/i.test(el.pathname)) ||
           (gemini && el.hostname==='accounts.google.com' && /^\/(?:ServiceLogin|signin)(?:\/|$)/i.test(el.pathname))));
       if (auth && !el.closest(ignoreAuth) && visible(el)) return 'login';
