@@ -1,6 +1,6 @@
-// VENN 0.3.15  |  FR-DE  |  Cloudflare Workers (ES module)  |  Secret: GEMINI_API_KEY
+// VENN 0.3.16  |  FR-DE  |  Cloudflare Workers (ES module)  |  Secret: GEMINI_API_KEY
 // All requests are handled as text. Never log prompts, responses or secrets.
-const VERSION = '0.3.15';
+const VERSION = '0.3.16';
 const models = ['gemini-3.5-flash-lite','gemini-3.1-flash-lite'];
 const quotaDay = new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles'});
 // Per Worker instance. Remember only model names and Pacific dates.
@@ -244,7 +244,8 @@ export default {
       if (n > 3 || ids.slice(0,n).some(id=>!Object.hasOwn(live.answers,id))) fail('INVALID');
       const texts = [live.question,...ids.slice(0,n).map(id=>live.answers[id])];
       if (texts.some(s=>typeof s!=='string' || !s.trim() || s.includes('\0'))) fail('INVALID');
-      if (live.question.length>8000) fail('LONG');
+      // Match the extension (0.3.30+): 20,000 characters including shared instructions.
+      if (sizeOf(live.question)>20000) fail('LONG');
       if (detect(texts)) fail('PRIVACY');
       const [question,...answers] = texts.map(clean);
       if (!question || answers.some(s=>!s)) fail('FEW');
