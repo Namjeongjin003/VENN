@@ -277,7 +277,51 @@
         .replace(unitAfterNumber,(_,number,unit)=>number+measuredUnits[unit][ja?0:1]);
     }).join('');
   }
-  function restore(result,slots,names,language='ko') {
+  // Same numbering in the standalone Worker and browser. The ONLY input is
+  // the selected, anonymized, possibly masked and excerpted request text.
+  function numberSentences(answers) {
+    const catalog = {};
+    for (const [label,text] of Object.entries(answers)) {
+      const rows = {};
+      let n = 0;
+      for (const raw of text.split(/\r?\n|(?<=[。！？])|(?<=[.!?])\s+/u)) {
+        const sentence = raw.trim();
+        if (!sentence || sentence==='[…]') continue;
+        rows[label.slice(-1)+'-'+(++n)] = sentence;
+      }
+      catalog[label] = rows;
+    }
+    return catalog;
+  }
+
+  // A claim gets no citation if any required source is missing, repeated or
+  // invalid. An absent conflict value neither needs nor accepts a citation.
+  function evidenceIds(refs,required,catalog) {
+    if (!Array.isArray(refs) || !required.length || refs.length!==required.length) return [];
+    const found = new Map();
+    for (const id of refs) {
+      if (typeof id!=='string' || !/^[ABC]-[1-9]\d{0,4}$/.test(id)) return [];
+      const label = 'Answer '+id[0];
+      if (!required.includes(label) || found.has(label) || !Object.hasOwn(catalog[label],id)) return [];
+      found.set(label,id);
+    }
+    return required.map(label=>found.get(label));
+  }
+  function validateEvidence(report,raw,catalog) {
+    const labels = Object.keys(catalog);
+    const safe = {};
+    for (const key of ['common','unique','conflicts']) {
+      const rows = raw?.[key];
+      safe[key] = report[key].map((item,index)=>{
+        if (!Array.isArray(rows) || rows.length!==report[key].length) return [];
+        const required = key==='unique' ? [item.source] : key==='common' ? labels :
+          labels.filter(label=>item.values[label]!=='미언급');
+        return evidenceIds(rows[index],required,catalog);
+      });
+    }
+    return safe;
+  }
+  function restore(result,slots,names,language='ko',evidence,answers) {
     const labels = ids.slice(0,slots.length);
     const data = checked(result,labels,language);
     const name = id => names[slots[labels.indexOf(id)]] || fail('FORMAT');
@@ -288,7 +332,7 @@
       /(?:Answer\s+|답변\s*)([A-Z](?![A-Za-z])(?:\s*(?:와|과|및|,|·|\/|and)\s*[A-Z](?![A-Za-z]))*)/g,
       (_,group) => group.replace(/[A-Z]/g,letter => name('Answer '+letter)));
     const order = [...slots].sort((a,b) => a-b);
-    return {
+    const report = {
       columns:order.map(slot => names[slot]),
       common:data.common.map(replace),
       unique:data.unique.map(x => ({source:name(x.source),point:replace(x.point)})),
@@ -296,6 +340,20 @@
         values:order.map(slot => replace(row.values[labels[slots.indexOf(slot)]]))})),
       verify:data.verify.map(replace),summary:data.summary.map(replace)
     };
+    // Only resolve IDs against this exact POST. Never use a current panel,
+    // the unmasked answer, a model-supplied quote or the previous run's order.
+    if (evidence && answers) {
+      const catalog = numberSentences(answers);
+      const rows = validateEvidence(data,evidence,catalog);
+      report.evidence = {};
+      for (const [key,groups] of Object.entries(rows)) {
+        report.evidence[key] = groups.map(refs=>refs.map(id=>{
+          const label = 'Answer '+id[0];
+          return {source:name(label),text:catalog[label][id],slot:slots[labels.indexOf(label)]};
+        }).sort((a,b)=>a.slot-b.slot));
+      }
+    }
+    return report;
   }
   const api = {prepare, plan, clean, live, schema, checked, restore, comparable};
   if (node) module.exports = api;

@@ -1,6 +1,6 @@
-// VENN 0.3.16  |  FR-DE  |  Cloudflare Workers (ES module)  |  Secret: GEMINI_API_KEY
+// VENN 0.3.17  |  Sentence evidence v1  |  Cloudflare Workers (ES module)  |  Secret: GEMINI_API_KEY
 // All requests are handled as text. Never log prompts, responses or secrets.
-const VERSION = '0.3.16';
+const VERSION = '0.3.17';
 const models = ['gemini-3.5-flash-lite','gemini-3.1-flash-lite'];
 const quotaDay = new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles'});
 // Per Worker instance. Remember only model names and Pacific dates.
@@ -85,6 +85,10 @@ export default {
       }
       if(!await admit(req)) fail('RATE');
       const data=prepare(wire);
+      // Legacy extensions keep the original API contract, including upstream.
+      const wantsRefs = req.headers.get('Accept')?.includes('application/vnd.venn.evidence.v1+json');
+      const evidence = wantsRefs && Object.keys(data.answers).every(k=>data.answers[k]===wire.live.answers[k])
+        ? {catalog:numberSentences(data.answers),rows:{}} : null;
       const day = quotaDay.format(Date.now());
       const signal = AbortSignal.timeout(35000);
       let report;
@@ -93,11 +97,12 @@ export default {
         if (exhausted.get(model) === day) continue;
         if (signal.aborted) fail('TIMEOUT');
         try {
-          const options={model,apiKey:key,signal,language};
+          const options={model,apiKey:key,signal,language,evidence};
           // A daily limit during translation only retries the translation.
           report ??= await analyze(data,options);
           const result = await localizeReport(report,Object.keys(data.answers),options);
-          return reply(200,{result,model});
+          if (!evidence) return reply(200,{result,model});
+          return reply(200,{result,model,evidence:validateEvidence(result,evidence.rows,evidence.catalog)});
         } catch (e) {
           if (e.message !== 'DAILY_QUOTA') throw e;
           exhausted.set(model,day);
@@ -244,7 +249,6 @@ export default {
       if (n > 3 || ids.slice(0,n).some(id=>!Object.hasOwn(live.answers,id))) fail('INVALID');
       const texts = [live.question,...ids.slice(0,n).map(id=>live.answers[id])];
       if (texts.some(s=>typeof s!=='string' || !s.trim() || s.includes('\0'))) fail('INVALID');
-      // Match the extension (0.3.30+): 20,000 characters including shared instructions.
       if (sizeOf(live.question)>20000) fail('LONG');
       if (detect(texts)) fail('PRIVACY');
       const [question,...answers] = texts.map(clean);
@@ -307,7 +311,7 @@ export default {
     }
     return s;
   }
-  function checked(result,labels,language='ko') {
+  function checked(result,labels,language='ko',evidence=null) {
     validate(result,schema(labels));
     const sentences = new Intl.Segmenter(language,{granularity:'sentence'});
     if (result.summary.reduce((count,s) => count + [...sentences.segment(s)].length,0) > 3) fail('FORMAT');
@@ -325,7 +329,8 @@ export default {
       ja:/矛盾|食い違|相違|不一致|異な|違い/, 'zh-CN':/冲突|矛盾|不一致|分歧|不同|差异/}[language] || /상충|불일치|충돌|엇갈|다릅|다르|달라|차이/;
     const conflicts = [];
     const removed = [];
-    for (const row of result.conflicts) {
+    const retainedRefs=[];
+    for (const [index,row] of result.conflicts.entries()) {
       const values = Object.fromEntries(labels.map(id => {
         const text = row.values[id].trim();
         return [id,absent?.test(compact(text)) || /^(?:미명시|미기재|언급없음|명시되지않음|정보없음|미언급)$/.test(compact(text)) ? '미언급' : text];
@@ -334,8 +339,10 @@ export default {
       const durations = mentioned.map(v => amount(compact(v))?.months).filter(Boolean);
       if (new Set(mentioned.map(comparable)).size >= 2 || new Set(durations).size > 1) {
         conflicts.push({topic:row.topic,values});
+        if (evidence) retainedRefs.push(evidence.rows.conflicts[index]);
       } else removed.push(row.topic);
     }
+    if (evidence) evidence.rows.conflicts=retainedRefs;
     // Never repeat an unsupported conflict from a rejected row in the summary.
     // Keep the model's remaining statements, without inventing a replacement.
     const terms = removed.flatMap(topic => topic.split(/\s+/)).filter(word => word.length >= 2);
@@ -405,15 +412,94 @@ const outputGuides = {
   es: ['español', 'Compara los datos anteriores. Traduce su sentido al español y redacta todos los apartados del análisis exclusivamente en español, sin importar el idioma original.'],
   'pt-BR': ['português do Brasil', 'Compare os dados acima. Traduza o sentido para o português do Brasil e escreva todas as seções da análise exclusivamente em português do Brasil, independentemente do idioma original.']
 };
-function modelInput(data,labels,language) {
-  const input=JSON.stringify(data);
+
+  // Same numbering in the standalone Worker and browser. The ONLY input is
+  // the selected, anonymized, possibly masked and excerpted request text.
+  function numberSentences(answers) {
+    const catalog = {};
+    for (const [label,text] of Object.entries(answers)) {
+      const rows = {};
+      let n = 0;
+      for (const raw of text.split(/\r?\n|(?<=[。！？])|(?<=[.!?])\s+/u)) {
+        const sentence = raw.trim();
+        if (!sentence || sentence==='[…]') continue;
+        rows[label.slice(-1)+'-'+(++n)] = sentence;
+      }
+      catalog[label] = rows;
+    }
+    return catalog;
+  }
+
+  // A claim gets no citation if any required source is missing, repeated or
+  // invalid. An absent conflict value neither needs nor accepts a citation.
+  function evidenceIds(refs,required,catalog) {
+    if (!Array.isArray(refs) || !required.length || refs.length!==required.length) return [];
+    const found = new Map();
+    for (const id of refs) {
+      if (typeof id!=='string' || !/^[ABC]-[1-9]\d{0,4}$/.test(id)) return [];
+      const label = 'Answer '+id[0];
+      if (!required.includes(label) || found.has(label) || !Object.hasOwn(catalog[label],id)) return [];
+      found.set(label,id);
+    }
+    return required.map(label=>found.get(label));
+  }
+  function validateEvidence(report,raw,catalog) {
+    const labels = Object.keys(catalog);
+    const safe = {};
+    for (const key of ['common','unique','conflicts']) {
+      const rows = raw?.[key];
+      safe[key] = report[key].map((item,index)=>{
+        if (!Array.isArray(rows) || rows.length!==report[key].length) return [];
+        const required = key==='unique' ? [item.source] : key==='common' ? labels :
+          labels.filter(label=>item.values[label]!=='미언급');
+        return evidenceIds(rows[index],required,catalog);
+      });
+    }
+    return safe;
+  }
+// Keep citation IDs outside the legacy report, including during translation.
+// Clients have the exact submission text already. Never echo model quotations.
+const evidenceRules = {
+  ko:'답변별로 문장 번호를 부여했습니다. 각 항목의 refs에는 해당 판단을 직접 뒷받침하는 문장 번호만 넣으세요. 공통 의견은 모든 답변에서 하나씩, 고유 의견은 지정된 답변에서 하나, 상충 정보는 값이 있는 답변에서 하나씩 고르세요. 미언급은 제외하세요. 조건과 수치를 확인하고 근거가 부족하면 빈 배열을 쓰세요.',
+  en:'Each answer contains numbered sentences. Use only IDs of directly supporting sentences in refs. Cite one per answer for common, one from the stated source for unique and one per stated value for conflicts. Skip missing values. Check conditions and quantities. Use [] if unsure.',
+  ja:'回答ごとに文番号があります。refs には直接の根拠となる文番号のみを入れます。共通点は全回答から各一つ、独自の見解は該当する回答から一つ、矛盾は値のある各回答から一つ選びます。言及なしは除外し、数値と条件を照合し、不明なら [] にします。',
+  'zh-CN':'每条回答的句子都有编号。refs 只填写能直接支持结论的句子编号。共同观点从每条回答各选一句，独有观点只从指定来源选一句，冲突信息从每条有具体值的回答各选一句。跳过未提及项。核对数值与条件，证据不足则用 []。',
+  es:'Cada respuesta tiene frases numeradas. En refs usa solo los identificadores de frases que respalden el punto. Para common elige uno por respuesta, para unique uno de la fuente indicada y para conflicts uno por valor mencionado. Omite los ausentes. Comprueba cifras y condiciones. Si hay dudas, usa [].',
+  'pt-BR':'As frases de cada resposta são numeradas. Em refs, use somente os identificadores que sustentam o ponto. Para common escolha um por resposta, para unique um da fonte indicada e para conflicts um por valor mencionado. Ignore os ausentes. Confira números e condições. Em caso de dúvida, use [].',
+  fr:'Les phrases de chaque réponse sont numérotées. Dans refs, utilisez uniquement les identifiants justifiant le point. Pour common, un par réponse, pour unique, un de la source indiquée, et pour conflicts, un par valeur précisée. Ignorez les valeurs absentes. Vérifiez chiffres et conditions. En cas de doute, utilisez [].',
+  de:'Die Sätze jeder Antwort sind nummeriert. Verwenden Sie in refs nur die Kennungen direkt belegender Sätze. Für common je eine pro Antwort, für unique eine aus der genannten Quelle und für conflicts eine pro angegebenem Wert. Fehlende Werte auslassen. Prüfen Sie Zahlen und Bedingungen. Bei Zweifeln [] verwenden.'
+};
+function evidenceFormat(format) {
+  const {common,unique,conflicts}=format.properties;
+  common.items={type:'object',additionalProperties:false,properties:{point:common.items},required:['point']};
+  for (const group of [common,unique,conflicts]) {
+    group.items.properties.refs={type:'array',items:{type:'string'},maxItems:3,
+      description:'Exact sentence IDs only, e.g. A-1, B-2. No quotes, source names or explanations.'};
+    group.items.required.push('refs');
+  }
+}
+function separateRefs(report,evidence) {
+  for (const key of ['common','unique','conflicts']) {
+    if (!Array.isArray(report?.[key])) continue;
+    evidence.rows[key]=report[key].map(item=>item?.refs);
+    report[key]=report[key].map(item=>{
+      if (!item || typeof item!=='object' || Array.isArray(item)) return item;
+      const {refs,...rest}=item;
+      return key==='common' && Object.keys(rest).length===1 ? rest.point : rest;
+    });
+  }
+}
+function modelInput(data,labels,language,evidence) {
+  const input=JSON.stringify(evidence ? {question:data.question,answers:evidence.catalog} : data);
   const format=schema(labels);
+  if (evidence) evidenceFormat(format);
   if (language==='ko') return {input,format};
   const [name,task]=outputGuides[language];
   // All free-text leaves share the same string schema. Identifiers use a
   // separate enum and must remain Answer A/B/C in every locale.
   const description='Output language: '+name+'. '+task;
-  format.properties.common.items.description=description;
+  const common=format.properties.common.items;
+  (evidence ? common.properties.point : common).description=description;
   const output_language={type:'string',enum:[name]};
   format.properties={output_language,...format.properties};
   format.required.unshift('output_language');
@@ -516,21 +602,22 @@ async function localizeReport(report,labels,options) {
     if (hangul.test(value) || protectedValues(original)!==protectedValues(value)) fail('UNAVAILABLE');
     for (const [obj,key] of targets) obj[key]=value;
   }
-  return checked(report,labels,language);
+  return checked(report,labels,language,options.evidence);
 }
 
 const error = code => { throw Error(code); };
-async function analyze(data, {model,apiKey,signal,language}) {
+async function analyze(data, {model,apiKey,signal,language,evidence}) {
   if (!apiKey) error('NO_KEY');
   const labels = Object.keys(data.answers);
   const [instruction,excerptNote] = reportInstructions.get(language);
-  const {input,format} = modelInput(data,labels,language);
+  const {input,format} = modelInput(data,labels,language,evidence);
+  const rules=[instruction];
+  if (evidence) rules.push(evidenceRules[language]);
+  if (Object.values(data.answers).some(s=>s.includes('\n[…]\n'))) rules.push(excerptNote);
   const body = {
     model, store:false, input,
-    system_instruction:Object.values(data.answers).some(s=>s.includes('\n[…]\n'))
-      ? instruction+'\n'+excerptNote
-      : instruction,
-    generation_config:{max_output_tokens:2400},
+    system_instruction:rules.join('\n'),
+    generation_config:{max_output_tokens:evidence ? 3400 : 2400},
     response_format:{type:'text', mime_type:'application/json', schema:format}
   };
   const report=await generate(body,{apiKey,signal});
@@ -538,7 +625,8 @@ async function analyze(data, {model,apiKey,signal,language}) {
     if (report.output_language!==outputGuides[language][0]) error('FORMAT');
     delete report.output_language;
   }
-  return checked(report,labels,language);
+  if (evidence) separateRefs(report,evidence);
+  return checked(report,labels,language,evidence);
 }
 async function generate(body,{apiKey,signal}) {
   let response, envelope;

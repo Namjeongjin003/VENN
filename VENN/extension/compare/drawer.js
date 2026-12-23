@@ -268,6 +268,34 @@
   prompt.oninput = ()=>{dirty = true; preview(false);};
   readButton.onclick = readCurrent;
   const titles = {common:'공통 의견',unique:'고유 의견',conflicts:'상충 정보',verify:'추가 검증 필요',summary:'종합 답변'};
+  function addEvidence(parent,groups,topics) {
+    if (!groups) return;
+    if (!groups.some(group=>group.length)) {
+      parent.append(element('div','cx-no-evidence',t('근거 확인 불가')));
+      return;
+    }
+    const box=element('details','cx-evidence');
+    const toggle=element('summary','',t('원문 근거 보기'));
+    box.append(toggle);
+    box.ontoggle=()=>{toggle.textContent=t(box.open?'원문 근거 닫기':'원문 근거 보기');};
+    groups.forEach((group,i)=>{
+      if (topics) box.append(element('div','cx-evidence-topic',topics[i]));
+      if (!group.length) box.append(element('div','cx-no-evidence',t('근거 확인 불가')));
+      for (const {source,text,slot} of group) {
+        const row=element('div','cx-citation');
+        const by=element('div','cx-citation-name');
+        const icon=document.createElement('img');
+        icon.src='assets/'+panels[slot].id+'.svg';
+        icon.alt='';
+        by.append(icon,document.createTextNode(source));
+        const quote=element('blockquote','',text);
+        quote.dir='auto';
+        row.append(by,quote);
+        box.append(row);
+      }
+    });
+    parent.append(box);
+  }
   function report(data,model,info) {
     const container = get('#cxReport');
     const question = current().question;
@@ -302,18 +330,21 @@
         }
         wrap.append(table);
         card.append(wrap);
+        addEvidence(card,data.evidence?.conflicts,data.conflicts.map(row=>row.topic));
       } else if (key === 'summary') {
         const text = data.summary.join(' ');
         card.append(element('p','',text));
         lines.push(text);
       } else {
         const list = document.createElement('ul');
-        for (const item of data[key]) {
+        for (const [index,item] of data[key].entries()) {
           const entry = document.createElement('li');
           if (key === 'unique') entry.append(element('strong','',item.source),' ',item.point);
           else entry.textContent = item;
           list.append(entry);
           lines.push('• '+entry.textContent);
+          const refs=data.evidence?.[key]?.[index];
+          if (refs) addEvidence(entry,[refs]);
         }
         card.append(list);
       }
@@ -342,7 +373,8 @@
       try {
         response = await fetch('https://venn-api.namjeongjin003.workers.dev/compare',{
           method:'POST', credentials:'omit', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
-          headers:{'Content-Type':'application/json'},body:JSON.stringify(alternate ? {...wire,alternate:true} : wire),signal:task.signal
+          headers:{'Content-Type':'application/json',Accept:'application/vnd.venn.evidence.v1+json, application/json'},
+          body:JSON.stringify(alternate ? {...wire,alternate:true} : wire),signal:task.signal
         });
       } catch { throw Error(task.signal.aborted ? 'TIMEOUT' : 'OFFLINE'); }
       let body;
@@ -352,7 +384,7 @@
         throw Error(body?.error || 'INVALID');
       }
       if (body?.result && Object.hasOwn(body.result,'questions')) throw Error('INVALID');
-      const result = engine.restore(body?.result,request.slots,labels,settings.language);
+      const result = engine.restore(body?.result,request.slots,labels,settings.language,body?.evidence,wire.live.answers);
       if (task !== controller || !drawer.open) return;
       report(result,body.model || 'Gemini',info);
       phase('report');
