@@ -1,4 +1,4 @@
-VENN — independent prototype, 0.3.29
+VENN — independent prototype, 0.3.30
 
 Based on Panelize 2.4.0
 https://github.com/Manho/Panelize/tree/efb0af930627b2043c70a0dbdadf4bcc4ce29fd6

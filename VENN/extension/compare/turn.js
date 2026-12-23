@@ -33,7 +33,8 @@
         port1.onmessage = event=>{
           const data = event.data;
           if (panel.frame?.contentWindow !== frame || !eligible()) return abort();
-          if (!hash && data?.state==='prompt' && typeof data.prompt==='string' && data.prompt.trim() && data.prompt.length<=8000) {
+          if (!hash && data?.state==='prompt' && typeof data.prompt==='string' && data.prompt.trim() &&
+              data.prompt.length<=40000 && Array.from(data.prompt).length<=20000) {
             return finish({state:'prompt',prompt:data.prompt});
           }
           if (data?.state==='ready' && typeof data.answer==='string' && data.answer.trim()) {

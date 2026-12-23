@@ -124,7 +124,7 @@
       if (n > 3 || ids.slice(0,n).some(id=>!Object.hasOwn(live.answers,id))) fail('INVALID');
       const texts = [live.question,...ids.slice(0,n).map(id=>live.answers[id])];
       if (texts.some(s=>typeof s!=='string' || !s.trim() || s.includes('\0'))) fail('INVALID');
-      if (live.question.length>8000) fail('LONG');
+      if (sizeOf(live.question)>20000) fail('LONG');
       if (detect(texts)) fail('PRIVACY');
       const [question,...answers] = texts.map(clean);
       if (!question || answers.some(s=>!s)) fail('FEW');

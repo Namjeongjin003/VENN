@@ -40,6 +40,7 @@
   }
   class AccessError extends Error {}
   function checkAccess() {
+    if (interrupted || !navigator.onLine) throw new AccessError('offline');
     const issue = accessIssue();
     if (issue) throw new AccessError(issue);
   }
@@ -610,6 +611,9 @@
     setTimeout(watchEditor, previousState === 'ready' ? 2500 : 600);
   }
   let working = false;
+  // A brief outage during upload must not turn into a delayed send.
+  let interrupted = false;
+  window.addEventListener('offline', () => { if (working) interrupted = true; });
   window.addEventListener('message', async event => {
     if (!event.isTrusted || event.source !== parent || event.origin !== host) return;
     const msg = event.data;
@@ -650,6 +654,7 @@
     if (msg?.type !== 'INJECT_TEXT' || typeof msg.id !== 'string' || typeof msg.text !== 'string' ||
         !msg.text.trim() || !Array.isArray(msg.files) || !msg.files.every(f => f instanceof File)) return;
     if (working) return notify('PANEL_RESULT', {id:msg.id, result:'busy'});
+    interrupted = !navigator.onLine;
     working = true;
     let result = 'unknown';
     try { result = await submit(msg); }

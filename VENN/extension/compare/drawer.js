@@ -16,7 +16,7 @@
   const messages = {
     FEW:'답변을 두 개 이상 선택해 주세요.',
     EMPTY:'공통 질문과 답변 두 개 이상이 필요합니다.',
-    LONG:'질문은 8,000자까지 입력할 수 있어요. 답변은 합계 60,000자를 넘으면 핵심 내용을 발췌합니다.',
+    LONG:'질문은 20,000자까지 입력할 수 있어요. 답변은 합계 60,000자를 넘으면 핵심 내용을 발췌합니다.',
     PRIVACY:'개인정보나 인증 정보가 의심되어 전송을 차단했어요. 내용을 수정하거나 해당 답변을 제외하세요.',
     BUSY:'이미 분석이 진행 중이에요. 완료 후 다시 시도하세요.',
     OFFLINE:'VENN 공용 서버에 연결할 수 없어요. 인터넷 연결을 확인하고 잠시 후 다시 시도해 주세요.',
@@ -336,6 +336,7 @@
       // separate from the user's question and the shuffled answers.
       if (settings.language !== 'ko') wire.language = settings.language;
       previous = request.slots;
+      if (networkOffline()) throw Error('OFFLINE');
       phase('busy');
       let response;
       try {

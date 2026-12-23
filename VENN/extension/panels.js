@@ -30,7 +30,7 @@ const failures = {
   edited: '입력 내용을 확인하고 직접 보내세요.',
   button: '입력창에서 직접 보내세요.',
   unknown: '전송 여부를 확인하세요.',
-  offline: '연결을 확인하고 새 대화를 열어 주세요.'
+  offline: '전송이 중단됐어요. 입력창을 확인한 뒤 다시 보내세요.'
 };
 const connectionIssues = {
   verify: ['보안 확인', '사이트에서 보안 확인을 마친 뒤 다시 연결하세요.'],
@@ -44,6 +44,7 @@ const signInPages = {
   claude: 'https://claude.ai/login'
 };
 const allPanels = [];
+const networkOffline = () => !demo && !navigator.onLine;
 const panels = []; // Only enabled panels, in the current visual order.
 function layoutPanels(){
   const active=visibleProviders().map(p=>allPanels.find(panel=>panel.id===p.id));
@@ -195,9 +196,17 @@ class Panel {
   get manual() { return !demo && this.id === 'claude' && !settings.claudeAuto; }
   status(label, kind) {
     this.statusLabel=label;
-    this.get('.status').textContent = t(label);
-    this.get('.status').dataset.kind = kind;
-    this.get('.status').classList.toggle('needs-login', label === '로그인 필요');
+    this.statusKind=kind;
+    this.renderStatus();
+  }
+  renderStatus() {
+    // Keep login, drafts and retry notices intact under the transient warning.
+    const offline = networkOffline();
+    const status = this.get('.status');
+    status.textContent = t(offline ? '인터넷 연결 끊김' : this.statusLabel);
+    status.dataset.kind = offline ? 'offline' : this.statusKind;
+    status.classList.toggle('needs-login', !offline && this.statusLabel === '로그인 필요');
+    this.get('.network-warning').hidden = !offline;
   }
   updateSiteLink() {
     const login = this.state === 'login';
@@ -224,6 +233,7 @@ class Panel {
   }
   refreshPanel() {
     if (demo) return toast('설치한 확장 프로그램에서 현재 대화를 새로고침할 수 있어요.');
+    if (networkOffline()) return toast('인터넷 연결을 확인해 주세요.');
     if (this.pending || this.refreshing || sending) return;
     const frame = this.frame;
     if (!frame) return this.reveal();
@@ -281,7 +291,7 @@ class Panel {
     else this.load();
   }
   load() {
-    if (this.root.hidden || this.frame || !framesEnabled) return;
+    if (this.root.hidden || this.frame || !framesEnabled || networkOffline()) return;
     this.frame = document.createElement('iframe');
     this.frame.title = this.name;
     this.frame.src = this.url;
@@ -292,6 +302,7 @@ class Panel {
     this.connection('loading');
   }
   reveal() {
+    if (!this.frame && networkOffline()) return;
     this.root.classList.add('active');
     $('#newAll').hidden = false;
     if (!demo) {
@@ -394,6 +405,7 @@ class Panel {
   dispatch() {
     const job = this.pending;
     if (!job || job.posted || this.state !== 'ready' || this.manual) return;
+    if (networkOffline()) return this.finish('offline');
     job.posted = true;
     clearTimeout(job.timer);
     job.timer = setTimeout(() => this.finish('unknown'), job.request.files.length ? 85000 : 48000);
@@ -419,7 +431,7 @@ class Panel {
       this.last = job.request;
       this.connection(result);
     } else if (!success) {
-      this.showNotice(failures[result] || failures.unknown, job.request, ['busy','draft','attached','upload','consent','unsupported','rejected'].includes(result));
+      this.showNotice(failures[result] || failures.unknown, job.request, ['busy','draft','attached','upload','consent','unsupported','rejected','offline'].includes(result));
     }
     job.resolve(success);
   }
@@ -431,7 +443,7 @@ class Panel {
     if (this.state === 'ready') this.status('연결됨','ok');
   }
   async deliver(request) {
-    if (this.root.hidden || !request || this.pending || this.refreshing) return false;
+    if (this.root.hidden || !request || this.pending || this.refreshing || networkOffline()) return false;
     this.unconfirmedTurn = null;
     if (this.state === 'login') {
       this.last = request;
@@ -481,7 +493,7 @@ function updatePanelLabels() {
       btn.title=p.name+' '+t(label);
       btn.setAttribute('aria-label',btn.title);
     }
-    p.get('.status').textContent=t(p.statusLabel);
+    p.renderStatus();
     p.updateSiteLink();
     if(!p.notice.hidden)p.get('.notice span').textContent=t(p.noticeLabel);
   }
@@ -509,6 +521,26 @@ document.addEventListener('preferences-updated',({detail:old})=>{
   }
 });
 if (!demo) {
+  window.addEventListener('offline', () => {
+    for (const pane of allPanels) {
+      if (pane.pending && !pane.pending.posted) pane.finish('offline');
+      pane.renderStatus();
+    }
+  });
+  window.addEventListener('online', () => {
+    for (const pane of allPanels) {
+      pane.renderStatus();
+      if (!framesEnabled || pane.root.hidden || pane.pending || pane.refreshing) continue;
+      // Only start a panel that never loaded. Check live frames in place so
+      // conversations, site drafts and attachments survive a connection loss.
+      if (!pane.frame) {
+        if (!pane.manual) pane.load();
+      } else {
+        if (!pane.manual) pane.connection('loading');
+        pane.frame.contentWindow.postMessage({type:'CHECK_PANEL'},pane.origin);
+      }
+    }
+  });
   window.addEventListener('message', event => {
     const pane = panels.find(p => p.frame && p.frame.contentWindow === event.source && p.origin === event.origin);
     if (event.isTrusted && pane && event.data) pane.receive(event.data);

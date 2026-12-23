@@ -6,8 +6,11 @@ const files = [];
 let sending = false;
 let reading = false;
 
+function updateSendState() {
+  send.disabled = sending || reading || networkOffline() || !question.value.trim();
+}
 function refresh() {
-  send.disabled = sending || reading || !question.value.trim();
+  updateSendState();
   question.readOnly = sending;
   $('#clip').disabled = $('#library').disabled = sending || reading;
   $('#settings').disabled = sending;
@@ -94,7 +97,9 @@ composer.ondrop = event => {
   }
 };
 
-question.oninput = () => { send.disabled = sending || reading || !question.value.trim(); };
+question.oninput = updateSendState;
+window.addEventListener('offline',updateSendState);
+window.addEventListener('online',updateSendState);
 question.onkeydown = event => {
   if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.isComposing || event.keyCode === 229) return;
   if (settings.hotkey === 'ctrl' && !(event.ctrlKey || event.metaKey)) return;
@@ -103,7 +108,7 @@ question.onkeydown = event => {
 };
 composer.onsubmit = async event => {
   event.preventDefault();
-  if (send.disabled || sending || !question.value.trim()) return;
+  if (send.disabled || sending || networkOffline() || !question.value.trim()) return;
   if (panels.some(p=>p.refreshing)) return toast('새로고침이 끝나면 전송하세요.');
   if (panels.some(p => p.pending)) return toast('이전 전송이 끝날 때까지 기다려 주세요.');
   // Freeze one message for every recipient, manual copy, retry and comparison.
@@ -150,8 +155,62 @@ const initialPrompts = [
   {title:'핵심 요약', text:'핵심 내용을 세 문장으로 요약하고, 판단에 영향을 주는 숫자와 조건은 따로 정리해 주세요.'},
   {title:'출처 대조', text:'원문 출처와 게시일을 함께 제시해 주세요. 서로 다른 내용이 있으면 차이가 나는 부분과 확인해야 할 근거를 알려 주세요.'}
 ];
-let prompts = read('prompts', initialPrompts);
-let editing = -1;
+// Legacy entries have no ID. Their original positions are only used until
+// the first locked update persists stable IDs for the whole list.
+function storedPrompts() {
+  const raw = localStorage.getItem('prompts');
+  const items = raw === null ? initialPrompts : JSON.parse(raw);
+  if (!Array.isArray(items) || items.some(p => typeof p?.title !== 'string' || typeof p.text !== 'string')) {
+    throw Error('Invalid prompt library');
+  }
+  return items.map((p,i) => ({...p, id:p.id || 'legacy-'+i}));
+}
+let prompts = [];
+let editing = null;
+let savingPrompt = false;
+function refreshPrompts() {
+  try { prompts = storedPrompts(); }
+  catch { alert(t('프롬프트를 불러올 수 없어요. 기존 저장 내용은 유지됩니다.')); return false; }
+  listPrompts();
+  return true;
+}
+window.addEventListener('storage', event => {
+  if ((event.key === 'prompts' || event.key === null) && library.open && editor.hidden) refreshPrompts();
+});
+
+// Re-read inside the same-origin lock. Never write an old tab's entire list.
+async function changePrompt(original, item) {
+  if (savingPrompt) return;
+  savingPrompt = true;
+  const saveButton = $('.primary',editor);
+  saveButton.disabled = true;
+  try {
+    const commit = target => navigator.locks.request('venn-prompts', () => {
+      const next = storedPrompts();
+      if (target) {
+        const i = next.findIndex(p => p.id === target.id);
+        if (i < 0 || next[i].title !== target.title || next[i].text !== target.text) return 'conflict';
+        if (item) next[i] = {...next[i],...item};
+        else next.splice(i,1);
+      } else next.unshift({...item,id:crypto.randomUUID()});
+      return write('prompts',next) ? 'saved' : 'failed';
+    });
+    let result = await commit(original);
+    if (result === 'conflict') {
+      if (!item) {
+        alert(t('다른 창에서 변경된 프롬프트입니다. 최신 목록을 확인해 주세요.'));
+        refreshPrompts();
+        return;
+      }
+      if (!confirm(t('다른 창에서 수정하거나 삭제한 프롬프트입니다. 작성한 내용을 새 프롬프트로 저장할까요?'))) return;
+      result = await commit(null);
+    }
+    if (result !== 'saved') return;
+    if (item) search.value = '';
+    refreshPrompts();
+  } catch { alert(t('프롬프트를 불러올 수 없어요. 기존 저장 내용은 유지됩니다.')); }
+  finally { savingPrompt = false; saveButton.disabled = false; }
+}
 
 function listPrompts() {
   editor.hidden = true;
@@ -159,7 +218,8 @@ function listPrompts() {
   const list = $('#promptList');
   list.replaceChildren();
   const filter = search.value.trim().toLowerCase();
-  prompts.forEach(({title, text}, index) => {
+  prompts.forEach(prompt => {
+    const {title, text} = prompt;
     if (!(title + ' ' + text).toLowerCase().includes(filter)) return;
     const row = element('div','prompt');
     const use = element('button','use');
@@ -167,46 +227,38 @@ function listPrompts() {
     use.append(element('strong','',title), element('small','',text));
     use.onclick = () => { library.close(); usePrompt(text); };
     const edit = icon(element('button','icon'),'new', title + ' ' +t('수정'));
-    edit.onclick = () => editPrompt(index);
+    edit.onclick = () => editPrompt(prompt);
     const remove = icon(element('button','icon'),'delete',title + ' ' +t('삭제'));
     remove.onclick = () => {
       if (!confirm(messageText('‘{0}’ 프롬프트를 삭제할까요?',[title]))) return;
-      const next = prompts.filter((_, i) => i !== index);
-      if (write('prompts', next)) { prompts = next; listPrompts(); }
+      changePrompt(prompt,null);
     };
     row.append(use, edit, remove);
     list.append(row);
   });
   if (!list.childElementCount) list.append(element('p','help', t(filter ? '검색 결과가 없어요.' : '자주 쓰는 질문을 저장해 보세요.')));
 }
-function editPrompt(index) {
-  editing = index;
+function editPrompt(prompt) {
+  editing = prompt;
   $('#browse').hidden = true;
   editor.hidden = false;
-  $('#promptTitle').value = prompts[index]?.title || '';
-  $('#promptText').value = prompts[index]?.text ?? question.value;
+  $('#promptTitle').value = prompt?.title || '';
+  $('#promptText').value = prompt?.text ?? question.value;
   $('#promptTitle').focus();
 }
 $('#library').onclick = () => {
-  prompts = read('prompts', initialPrompts);
   search.value = '';
-  listPrompts();
+  if (!refreshPrompts()) return;
   library.showModal();
   search.focus();
 };
 search.oninput = listPrompts;
-$('#addPrompt').onclick = () => editPrompt(-1);
-$('#cancel').onclick = listPrompts;
+$('#addPrompt').onclick = () => editPrompt(null);
+$('#cancel').onclick = refreshPrompts;
 editor.onsubmit = event => {
   event.preventDefault();
   const item = {title:$('#promptTitle').value.trim(), text:$('#promptText').value};
   if (!item.title || !item.text.trim()) { alert(t('제목과 내용을 입력해 주세요.')); return; }
-  const next = [...prompts];
-  if (editing === -1) next.unshift(item);
-  else next[editing] = item;
-  if (!write('prompts', next)) return;
-  prompts = next;
-  search.value = '';
-  listPrompts();
+  changePrompt(editing,item);
 };
 refresh();
