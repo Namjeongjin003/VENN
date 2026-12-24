@@ -61,6 +61,19 @@
 .cx-check img { width: 18px; height: 18px }
 [data-theme=dark] .cx-check:first-child img { filter: invert(1) }
 .cx-check input { margin: 0 0 0 auto; width: 15px; height: 15px; accent-color: var(--blue); cursor: pointer }
+.cx-edited {
+  display: inline-block; margin-inline-start: 6px; padding: 1px 6px; border-radius: 5px;
+  background: var(--hover); color: var(--sub); font-size: 11px; font-weight: 550;
+  line-height: 1.5; letter-spacing: -.2px; vertical-align: middle; user-select: none;
+}
+.cx-check:has(.cx-edited) { padding-block: 5px }
+.cx-check .cx-source-name { min-width: 0 }
+.cx-check .cx-edited {
+  display: block; margin: 1px 0 0; padding: 0; background: transparent;
+  font-size: 10.5px; line-height: 1.3; overflow-wrap: anywhere;
+}
+.cx-report-source { display: inline-block }
+.cx-citation-heading { display: flex; align-items: center; flex-wrap: wrap }
 .cx-preview { border: 1px solid var(--edge); background: var(--sheet); border-radius: 12px; overflow: hidden }
 #cxExcerpt { margin: 0 0 10px; color: var(--link); font-size: 12px; line-height: 1.55; font-weight: 600 }
 #cxQuestion { background: var(--soft); padding: 16px 18px; font-size: 15px }
@@ -72,6 +85,7 @@
 .cx-foot:has(#cxStart[hidden]) .cx-scope { display: none }
 .cx-privacy, .cx-sub { font-size: 12px; color: var(--sub); margin-top: 12px }
 .cx-foot { background: var(--sheet); padding: 15px var(--space); border-top: 1px solid var(--edge) }
+.cx-disclaimer { margin-top: 8px; color: var(--sub); font-size: 12px; text-align: center; text-wrap: balance }
 .cx-foot button { border-radius: 11px; gap: 7px; font-size: 13px; font-weight: 600; padding: 10px 14px; min-height: 41px }
 #cxStart { width: 100%; height: 46px; font-size: 15px; gap: 10px }
 #cxStart:disabled { opacity: .5 }

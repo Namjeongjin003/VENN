@@ -37,6 +37,8 @@ const connectionIssues = {
   login: ['로그인 필요', '새 탭에서 로그인한 뒤 다시 연결하세요.'],
   missing: ['연결 확인', '입력창을 찾지 못했어요. 로그인과 연결을 확인하세요.']
 };
+const connectionWaitMs = 25000;
+const delayMessage = '새 탭에서 {0}를 열고 돌아오면 자동으로 다시 연결해요.';
 // Only open fixed, first-party sign-in pages, never a link supplied by chat content.
 const signInPages = {
   chatgpt: 'https://chatgpt.com/auth/login',
@@ -53,7 +55,7 @@ function layoutPanels(){
   grid.style.setProperty('--panel-count',String(panels.length));
   for(const p of allPanels){
     p.root.hidden=!panels.includes(p);
-    if(p.root.hidden){clearTimeout(p.timer);p.root.classList.remove('wide');}
+    if(p.root.hidden){p.stopWaiting();p.root.classList.remove('wide');}
   }
   // Moving live iframe elements via appendChild would reload their documents.
   panels.forEach((panel,index)=>{
@@ -164,22 +166,27 @@ class Panel {
     this.root.querySelectorAll('[data-icon]').forEach(btn => {btn.dataset.label=btn.title; icon(btn);});
     this.get('.external').href = this.url;
     this.get('.login').href = this.url;
-    this.get('.reconnect').onclick = () => {
-      if (this.pending || this.refreshing || (this.manual && this.state !== 'login')) return;
-      // Reload this provider only. Preserve a failed request for a manual retry,
-      // but never resubmit anything simply because a user signed in.
-      this.frame = null;
-      this.get('.notice span').textContent = t('다시 연결 중…');
-      this.get('.reconnect').disabled = true;
-      this.load();
+    this.get('.reconnect').onclick = () => this.reconnect();
+    const trackVisit = event => {
+      if (!event.isTrusted || event.defaultPrevented || event.button > 1 || !this.canRecover()) return;
+      clearTimeout(this.returnTimer);
+      this.returnVisit = {frame:this.frame, left:false};
     };
+    for (const link of [this.get('.login'), this.get('.external')]) {
+      link.addEventListener('click', trackVisit);
+      link.addEventListener('auxclick', trackVisit);
+    }
     this.get('.expand').onclick = () => toggleWide(this);
     this.get('.refresh').onclick = () => this.refreshPanel();
     this.get('.reset').onclick = () => this.reset();
     this.get('.dismiss').onclick = () => this.closeNotice();
     this.get('.launch').onclick = () => {
       if (demo) $('#question').focus();
-      else this.reveal();
+      else {
+        this.reveal();
+        // Let the user inspect the underlying site, keeping recovery available.
+        this.placeNotice(false);
+      }
     };
     this.get('.copy').onclick = async () => {
       try { await navigator.clipboard.writeText(this.last.text); toast('질문을 복사했어요. 입력창에 붙여넣어 주세요.'); }
@@ -194,6 +201,60 @@ class Panel {
     this.status(demo ? '대기 중' : '연결 중', demo ? 'ok' : 'busy');
   }
   get manual() { return !demo && this.id === 'claude' && !settings.claudeAuto; }
+  stopWaiting() {
+    clearTimeout(this.timer);
+    this.timer = null;
+    this.returnVisit = null;
+    clearTimeout(this.returnTimer);
+    if (this.delayed) {
+      this.delayed = false;
+      this.placeNotice(false);
+      if (this.noticeLabel === delayMessage) this.notice.hidden = true;
+    }
+  }
+  canRecover() {
+    return this.delayed && this.state === 'missing' && this.frame && !this.root.hidden &&
+      !this.manual && !this.pending && !this.refreshing && !networkOffline();
+  }
+  checkReturn(tabActivated = false) {
+    const visit = this.returnVisit;
+    if (!visit) return;
+    if (!tabActivated && (document.hidden || !document.hasFocus())) {
+      visit.left = true;
+      return;
+    }
+    if (!tabActivated && !visit.left) return;
+    this.returnVisit = null;
+    if (this.frame !== visit.frame || !this.canRecover()) return;
+    // A late editor may already have appeared. Probe before replacing anything.
+    if (this.bridgeSeen) this.frame.contentWindow.postMessage({type:'CHECK_PANEL'},this.origin);
+    this.returnTimer = setTimeout(() => {
+      if (this.frame !== visit.frame || !this.canRecover()) return;
+      if (document.hidden) {
+        this.returnVisit = {frame:this.frame, left:true};
+        return;
+      }
+      // A previously usable frame can contain a conversation or a site draft.
+      // Never replace it automatically. Its live editor can answer CHECK_PANEL.
+      if (!this.wasReady && !this.turn && !this.unconfirmedTurn) this.reconnect();
+    }, 800);
+  }
+  reconnect() {
+    if (this.pending || this.refreshing || this.root.hidden || networkOffline() ||
+        (this.manual && this.state !== 'login')) return;
+    // Preserve a failed request for an explicit retry. Never resubmit on return.
+    this.stopWaiting();
+    this.frame = null;
+    this.noticeLabel = '다시 연결 중…';
+    this.get('.notice span').textContent = t(this.noticeLabel);
+    this.get('.reconnect').disabled = true;
+    this.load();
+  }
+  placeNotice(center) {
+    const target = center ? this.get('.welcome') : this.root;
+    // Only the notice moves. Reparenting an iframe would reload its page.
+    if (this.notice.parentElement !== target) target.append(this.notice);
+  }
   status(label, kind) {
     this.statusLabel=label;
     this.statusKind=kind;
@@ -211,15 +272,17 @@ class Panel {
   updateSiteLink() {
     const login = this.state === 'login';
     const link = this.get('.login');
-    link.textContent = t(login ? '로그인하기' : '사이트 열기');
+    link.textContent = t(login ? '로그인하기' : this.delayed ? '새 탭에서 열기' : '사이트 열기');
+    if (this.delayed) link.append(this.get('.external svg').cloneNode(true));
     link.href = login ? signInPages[this.id] : this.url;
+    if (this.noticeLabel) this.get('.notice span').textContent = messageText(this.noticeLabel,[this.name]);
   }
   showNotice(text, request, retry = false, reconnect = false) {
     this.connectionNotice = reconnect;
     this.last = request;
     this.noticeLabel=text;
-    this.get('.notice span').textContent = t(text);
     this.updateSiteLink();
+    this.placeNotice(text === delayMessage && !this.wasReady);
     this.get('.login').hidden = this.get('.reconnect').hidden = !reconnect;
     this.get('.reconnect').disabled = false;
     this.get('.retry').hidden = !retry;
@@ -227,6 +290,7 @@ class Panel {
     this.notice.hidden = false;
   }
   closeNotice() {
+    this.placeNotice(false);
     this.notice.hidden = true;
     this.last = null;
     this.connectionNotice = false;
@@ -279,7 +343,7 @@ class Panel {
     this.turn = null;
     this.unconfirmedTurn = null;
     if (!demo && !panels.some(p=>p.turn)) comparisonTurn.clear();
-    clearTimeout(this.timer);
+    this.stopWaiting();
     this.closeNotice();
     this.root.classList.remove('active');
     this.content.replaceChildren();
@@ -292,6 +356,8 @@ class Panel {
   }
   load() {
     if (this.root.hidden || this.frame || !framesEnabled || networkOffline()) return;
+    this.wasReady = false;
+    this.bridgeSeen = false;
     this.frame = document.createElement('iframe');
     this.frame.title = this.name;
     this.frame.src = this.url;
@@ -328,7 +394,11 @@ class Panel {
     return true;
   }
   connection(state, checkId) {
-    clearTimeout(this.timer);
+    // Repeated loading reports (including send preflights) share the original
+    // deadline. A late loading report must not dismiss a timed-out panel.
+    if (state === 'loading' && this.delayed) return;
+    if (state !== 'loading' && state !== 'missing') this.stopWaiting();
+    if (state === 'ready') this.wasReady = true;
     const wasLoading = this.state === 'loading';
     this.state = state;
     if (this.manual && state !== 'login' && state !== 'loading') {
@@ -339,7 +409,14 @@ class Panel {
     }
     if (state === 'loading') {
       if (!this.pending) this.status('연결 중', 'busy');
-      this.timer = setTimeout(() => this.connection('missing'), 12000);
+      if (!this.timer && !this.manual && !this.root.hidden && !networkOffline()) {
+        this.timer = setTimeout(() => {
+          this.timer = null;
+          if (this.root.hidden || this.manual || networkOffline() || this.pending?.posted) return;
+          this.delayed = true;
+          this.connection('missing');
+        }, connectionWaitMs);
+      }
     } else if (state === 'ready') {
       if (this.pending) {
         if (this.pending.posted) return;
@@ -359,9 +436,10 @@ class Panel {
         if (!this.pending.posted) this.finish(state);
         return;
       }
-      const [label, help] = connectionIssues[state];
+      const [label, help] = this.delayed ? ['연결 지연',delayMessage] : connectionIssues[state];
       this.status(label, 'error');
       if (state === 'login' || this.notice.hidden || this.connectionNotice) this.showNotice(help, this.last, false, true);
+      if (this.timer && !this.delayed && state === 'missing') this.get('.login').hidden = true;
     }
   }
   receive(message) {
@@ -393,6 +471,7 @@ class Panel {
       return;
     }
     if (message.type === 'PANEL_STATE' && ['loading','ready','login','verify'].includes(message.state)) {
+      this.bridgeSeen = true;
       this.connection(message.state, message.checkId);
     }
     if (message.type === 'PANEL_RESULT' && message.id === this.pending?.id && this.pending) {
@@ -495,7 +574,6 @@ function updatePanelLabels() {
     }
     p.renderStatus();
     p.updateSiteLink();
-    if(!p.notice.hidden)p.get('.notice span').textContent=t(p.noticeLabel);
   }
 }
 applyLanguage(settings.language);
@@ -521,8 +599,20 @@ document.addEventListener('preferences-updated',({detail:old})=>{
   }
 });
 if (!demo) {
+  // Window focus can stay unchanged across tabs. Only an activation of this
+  // VENN tab counts, and only after a delayed panel's own link was used.
+  chrome.tabs.getCurrent(tab => {
+    if (tab) chrome.tabs.onActivated.addListener(({tabId}) => {
+      if (tabId === tab.id) panels.forEach(pane => pane.checkReturn(true));
+    });
+  });
+  const checkReturns = () => panels.forEach(pane => pane.checkReturn());
+  document.addEventListener('visibilitychange', checkReturns);
+  window.addEventListener('blur', checkReturns);
+  window.addEventListener('focus', checkReturns);
   window.addEventListener('offline', () => {
     for (const pane of allPanels) {
+      pane.stopWaiting();
       if (pane.pending && !pane.pending.posted) pane.finish('offline');
       pane.renderStatus();
     }
@@ -561,7 +651,7 @@ if (!demo) {
       if (claude.connectionNotice && claude.last) claude.showNotice('질문을 복사한 뒤 직접 전송하세요.', claude.last);
       else if (claude.connectionNotice) claude.closeNotice();
       claude.state = 'loading';
-      clearTimeout(claude.timer);
+      claude.stopWaiting();
     } else if (!claude.frame) claude.load();
     else {
       if (claude.last) claude.showNotice('이전 질문을 이곳에만 보낼 수 있어요.', claude.last, true);

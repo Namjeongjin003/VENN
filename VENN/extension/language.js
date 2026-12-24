@@ -2,6 +2,7 @@
 // Only VENN's own UI strings go through this dictionary. Prompt, file and reply
 // content stays in its original language, including Korean example conversations.
 const uiTranslations = new Map([
+  ["직접 수정됨", {"en":"Edited","ja":"手動で編集","zh-CN":"手动编辑","es":"Editado","pt-BR":"Editado","fr":"Modifié","de":"Bearbeitet"}],
   ["인터넷 연결 끊김", {"en":"No internet","ja":"オフライン","zh-CN":"网络已断开","es":"Sin conexión","pt-BR":"Sem internet","fr":"Hors ligne","de":"Offline"}],
   ["인터넷 연결을 확인해 주세요.", {"en":"Check your internet connection.","ja":"インターネット接続を確認してください。","zh-CN":"请检查互联网连接。","es":"Comprueba tu conexión a Internet.","pt-BR":"Verifique sua conexão com a internet.","fr":"Vérifiez votre connexion Internet.","de":"Prüfen Sie Ihre Internetverbindung."}],
   ["전송이 중단됐어요. 입력창을 확인한 뒤 다시 보내세요.", {"en":"Sending was interrupted. Check the input before sending again.","ja":"送信が中断されました。入力欄を確認してから再送してください。","zh-CN":"发送已中断。请检查输入框后再发送。","es":"Se interrumpió el envío. Revisa el mensaje antes de volver a enviarlo.","pt-BR":"Envio interrompido. Confira a mensagem antes de reenviar.","fr":"Envoi interrompu. Vérifiez le message avant de le renvoyer.","de":"Versand unterbrochen. Prüfen Sie die Eingabe vor dem erneuten Senden."}],
@@ -102,6 +103,8 @@ const uiTranslations = new Map([
   ["안내 닫기", {"en":"Dismiss","ja":"案内を閉じる","zh-CN":"关闭提示","es":"Cerrar aviso","pt-BR":"Fechar aviso","fr":"Masquer","de":"Ausblenden"}],
   ["대기 중", {"en":"Ready","ja":"待機中","zh-CN":"就绪","es":"Listo","pt-BR":"Pronto","fr":"Prêt","de":"Bereit"}],
   ["연결 중", {"en":"Connecting","ja":"接続中","zh-CN":"连接中","es":"Conectando","pt-BR":"Conectando","fr":"Connexion…","de":"Verbinden…"}],
+  ["연결 지연", {"en":"Connection delayed","ja":"接続が遅れています","zh-CN":"连接延迟","es":"Conexión lenta","pt-BR":"Conexão lenta","fr":"Connexion lente","de":"Verbindung verzögert"}],
+  ["새 탭에서 {0}를 열고 돌아오면 자동으로 다시 연결해요.", {"en":"Open {0} in a new tab. VENN will retry when you return.","ja":"新しいタブで{0}を開き、VENNに戻ると自動で再接続します。","zh-CN":"在新标签页中打开 {0}，返回 VENN 后会自动重新连接。","es":"Abre {0} en otra pestaña. VENN volverá a intentarlo cuando regreses.","pt-BR":"Abra o {0} em outra guia. O VENN tentará se reconectar quando você voltar.","fr":"Ouvrez {0} dans un nouvel onglet. VENN réessaiera à votre retour.","de":"Öffne {0} in einem neuen Tab. Bei deiner Rückkehr versucht VENN es erneut."}],
   ["연결됨", {"en":"Connected","ja":"接続済み","zh-CN":"已连接","es":"Conectado","pt-BR":"Conectado","fr":"Connecté","de":"Verbunden"}],
   ["연결 확인", {"en":"Check connection","ja":"接続を確認","zh-CN":"检查连接","es":"Verificar conexión","pt-BR":"Verificar conexão","fr":"Vérifier la connexion","de":"Verbindung prüfen"}],
   ["연결 실패", {"en":"Offline","ja":"接続失敗","zh-CN":"连接失败","es":"Sin conexión","pt-BR":"Sem conexão","fr":"Hors ligne","de":"Offline"}],
@@ -229,6 +232,7 @@ const uiTranslations = new Map([
   ["원문 근거 보기", {"en":"Show source text","ja":"根拠となる原文を表示","zh-CN":"查看原文依据","es":"Ver texto original","pt-BR":"Ver texto original","fr":"Voir les extraits sources","de":"Originalstellen anzeigen"}],
   ["원문 근거 닫기", {"en":"Hide source text","ja":"原文を閉じる","zh-CN":"收起原文依据","es":"Ocultar texto original","pt-BR":"Ocultar texto original","fr":"Masquer les extraits sources","de":"Originalstellen ausblenden"}],
   ["근거 확인 불가", {"en":"Source text unavailable","ja":"根拠となる原文を確認できません","zh-CN":"无法确认原文依据","es":"Texto original no disponible","pt-BR":"Texto original indisponível","fr":"Extrait source indisponible","de":"Originalstelle nicht verfügbar"}],
+  ["AI가 만든 답변이며 틀릴 수 있습니다", {"en":"AI-generated answers may be incorrect.","ja":"AIが生成した回答には誤りが含まれる場合があります。","zh-CN":"AI 生成的回答可能有误。","es":"Las respuestas generadas por IA pueden contener errores.","pt-BR":"As respostas geradas por IA podem conter erros.","fr":"Les réponses générées par l’IA peuvent contenir des erreurs.","de":"KI-generierte Antworten können Fehler enthalten."}],
   ["공통 의견", {"en":"Agreement","ja":"共通の見解","zh-CN":"共同观点","es":"Coincidencias","pt-BR":"Pontos em comum","fr":"Points communs","de":"Gemeinsamkeiten"}],
   ["고유 의견", {"en":"Unique points","ja":"独自の見解","zh-CN":"独有观点","es":"Aportes únicos","pt-BR":"Contribuições exclusivas","fr":"Points propres à chaque réponse","de":"Einzelaspekte"}],
   ["상충 정보", {"en":"Conflicts","ja":"矛盾する情報","zh-CN":"冲突信息","es":"Contradicciones","pt-BR":"Contradições","fr":"Contradictions","de":"Widersprüche"}],

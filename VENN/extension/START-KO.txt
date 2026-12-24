@@ -1,4 +1,4 @@
-VENN 0.3.33  |  Chrome 또는 Microsoft Edge 145 이상
+VENN 0.3.36  |  Chrome 또는 Microsoft Edge 145 이상
 
 1. ZIP을 폴더에 모두 풀어 주세요. 사용 중에는 그 폴더를 유지하세요.
 2. Edge 주소창에는 edge://extensions 를, Chrome 주소창에는 chrome://extensions 를 입력하세요.

@@ -7,6 +7,22 @@
   const get = selector => $(selector,drawer);
   const start = get('#cxStart'), picker = get('#cxCase'), scroller = get('.cx-scroll');
   let labels, checks, fields;
+  // Only the open comparison owns these baselines. Keep edit provenance out
+  // of the anonymous preview, model request and copied analysis.
+  let originals = [];
+  function isEdited(i) {
+    const value = fields[i].value;
+    return !!value.trim() && value !== (originals[i] ?? '');
+  }
+  const editBadge = () => element('span','cx-edited',t('직접 수정됨'));
+  function updateEditLabels(i) {
+    const edited = isEdited(i);
+    for (const name of [checks[i].previousElementSibling, fields[i].previousElementSibling]) {
+      const badge = name.querySelector('.cx-edited');
+      if (edited && !badge) name.append(editBadge());
+      if (!edited) badge?.remove();
+    }
+  }
   get('#cxExamples').hidden = !demo;
   get('#cxLive').hidden = get('#cxDetails').hidden = demo;
   if (demo) {
@@ -64,6 +80,7 @@
   for (const c of examples) picker.add(new Option(c.name,c.id));
   function buildSources(){
     labels=panels.map(p=>p.name);
+    originals = [];
     get('#cxChoices').replaceChildren();
     get('#cxChoices').style.setProperty('--source-count',String(labels.length));
     get('#cxInputs').replaceChildren();
@@ -77,23 +94,24 @@
       const img = document.createElement('img');
       img.src = 'assets/'+id+'.svg';
       img.alt = '';
-      label.append(img,document.createTextNode(name),check);
+      label.append(img,element('span','cx-source-name',name),check);
       get('#cxChoices').append(label);
       return check;
     });
     fields = labels.map(name => {
-      const label = element('label','',name);
+      const label = element('label','');
       const field = document.createElement('textarea');
       field.rows = 4;
       field.autocomplete = 'off';
       field.spellcheck = false;
       field.placeholder = messageText('{0}의 답변을 여기에 붙여넣으세요',[name]);
-      label.append(field);
+      label.append(element('span','cx-source-name',name),field);
       get('#cxInputs').append(label);
       return field;
     });
     fields.forEach((field,i)=>field.oninput = ()=>{
       dirty = true;
+      updateEditLabels(i);
       get('#cxReadStatus').textContent = t('수정한 내용을 미리보기에서 확인하세요.');
       const changed = checks[i].checked !== Boolean(field.value.trim());
       checks[i].checked = !!field.value.trim();
@@ -143,18 +161,26 @@
     const privacy = window.comparisonPrivacy;
     return [...new Set([...privacy.categories(value),...privacy.categories(engine.clean(value))])];
   }
+  function maskedCopy(value) {
+    const privacy = window.comparisonPrivacy;
+    const masked = privacy.mask(value,t);
+    // The final payload is also checked after provider names are removed.
+    const cleaned = engine.clean(masked);
+    return cleaned!==masked && privacy([cleaned]) ? privacy.mask(cleaned,t) : masked;
+  }
   maskButton.onclick = () => {
     if (demo || controller || readingTask || maskButton.hidden || !drawer.open) return;
     const chosen = [prompt,...selected().map(i=>fields[i])];
     let changed = false;
     for (const field of chosen) {
-      const privacy = window.comparisonPrivacy;
-      let masked = privacy.mask(field.value,t);
-      // The final payload is also checked after provider names are removed.
-      const cleaned = engine.clean(masked);
-      if (cleaned!==masked && privacy([cleaned])) masked = privacy.mask(cleaned,t);
+      const masked = maskedCopy(field.value);
       if (masked===field.value) continue;
+      // Apply the same automatic substitutions to the baseline. A manual
+      // correction elsewhere in the answer still counts after masking.
+      const i = fields.indexOf(field);
+      if (i >= 0) originals[i] = isEdited(i) ? maskedCopy(originals[i] ?? '') : masked;
       field.value = masked;
+      if (i >= 0) updateEditLabels(i);
       changed = true;
     }
     if (!changed) {
@@ -222,7 +248,8 @@
     request = null;
     dirty = false;
     prompt.value = '';
-    fields.forEach(field=>{field.value='';});
+    originals = [];
+    fields.forEach((field,i)=>{field.value=''; updateEditLabels(i);});
     details.open = false;
     get('#cxOriginal').textContent = get('#cxReadStatus').textContent = get('#cxQuestion').textContent = '';
     get('#cxAnswers').replaceChildren();
@@ -256,6 +283,7 @@
     fields.forEach((field,i)=>{
       const reply = turns[i];
       field.value = reply?.answer || '';
+      originals[i] = field.value;
       checks[i].checked = !!field.value;
       if (!field.value) unavailable.push(labels[i]+' · '+t(panels[i]?.state==='login' ? '로그인 필요' : states[reply?.state] || '답변 미확인'));
     });
@@ -268,7 +296,7 @@
   prompt.oninput = ()=>{dirty = true; preview(false);};
   readButton.onclick = readCurrent;
   const titles = {common:'공통 의견',unique:'고유 의견',conflicts:'상충 정보',verify:'추가 검증 필요',summary:'종합 답변'};
-  function addEvidence(parent,groups,topics) {
+  function addEvidence(parent,groups,edited,topics) {
     if (!groups) return;
     if (!groups.some(group=>group.length)) {
       parent.append(element('div','cx-no-evidence',t('근거 확인 불가')));
@@ -290,18 +318,30 @@
         by.append(icon,document.createTextNode(source));
         const quote=element('blockquote','',text);
         quote.dir='auto';
-        row.append(by,quote);
+        if (edited.has(source)) {
+          const heading = element('div','cx-citation-heading');
+          heading.append(by,editBadge());
+          row.append(heading);
+        } else row.append(by);
+        row.append(quote);
         box.append(row);
       }
     });
     parent.append(box);
   }
-  function report(data,model,info) {
+  function report(data,model,info,edited) {
     const container = get('#cxReport');
     const question = current().question;
     const label = t(demo ? '가상 답변 비교' : '답변 비교')+(info.total?' · '+excerptLabel(info):'');
-    container.replaceChildren(element('h3','cx-report-title',question),
-      element('div','cx-sub',label+'  ·  '+data.columns.join(' · ')+'  /  '+model));
+    const sources = element('div','cx-sub',label+'  ·  ');
+    data.columns.forEach((name,i)=>{
+      if (i) sources.append(' · ');
+      const source = element('span','cx-report-source',name);
+      if (edited.has(name)) source.append(editBadge());
+      sources.append(source);
+    });
+    sources.append('  /  '+model);
+    container.replaceChildren(element('h3','cx-report-title',question),sources);
     const lines = [label,question,data.columns.join(' / '),model];
     for (const [key,originalTitle] of Object.entries(titles)) {
       const title=t(originalTitle);
@@ -330,7 +370,7 @@
         }
         wrap.append(table);
         card.append(wrap);
-        addEvidence(card,data.evidence?.conflicts,data.conflicts.map(row=>row.topic));
+        addEvidence(card,data.evidence?.conflicts,edited,data.conflicts.map(row=>row.topic));
       } else if (key === 'summary') {
         const text = data.summary.join(' ');
         card.append(element('p','',text));
@@ -344,7 +384,7 @@
           list.append(entry);
           lines.push('• '+entry.textContent);
           const refs=data.evidence?.[key]?.[index];
-          if (refs) addEvidence(entry,[refs]);
+          if (refs) addEvidence(entry,[refs],edited);
         }
         card.append(list);
       }
@@ -363,6 +403,9 @@
       if (!request) throw Error('FEW');
       const info = {};
       const wire = makeWire(request,info);
+      // Use the source identities from this exact request, never Answer A/B/C
+      // positions, which change when a user repeats or narrows a comparison.
+      const edited = new Set(request.slots.filter(isEdited).map(i=>labels[i]));
       // Keep the original Korean request shape. The language is metadata,
       // separate from the user's question and the shuffled answers.
       if (settings.language !== 'ko') wire.language = settings.language;
@@ -386,7 +429,7 @@
       if (body?.result && Object.hasOwn(body.result,'questions')) throw Error('INVALID');
       const result = engine.restore(body?.result,request.slots,labels,settings.language,body?.evidence,wire.live.answers);
       if (task !== controller || !drawer.open) return;
-      report(result,body.model || 'Gemini',info);
+      report(result,body.model || 'Gemini',info,edited);
       phase('report');
     } catch (err) {
       if (task !== controller || !drawer.open) return;
