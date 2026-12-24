@@ -6,7 +6,7 @@ ChatGPT·Gemini·Claude에 같은 질문을 한 번에 보내고, AI 이름을 �
 
 ---
 
-## 설치 및 사용 방법 (v0.3.36)
+## 설치 및 사용 방법 (v0.3.37)
 
 ### 설치
 
@@ -28,6 +28,59 @@ ChatGPT·Gemini·Claude에 같은 질문을 한 번에 보내고, AI 이름을 �
 - 무료 API의 입력과 출력은 제품 개선에 사용될 수 있으니 개인정보, 기밀정보, 인증 정보를 넣지 마세요.
 
 자세한 내용은 [설치 안내](VENN/설치안내.md)와 [VENN README](VENN/README.md)를 참고하세요.
+
+## 답변 비교 통계
+
+VENN은 서비스 안정성을 점검하기 위해 답변 비교 요청을 Cloudflare D1에 한 시간 단위로 집계합니다. 성공·차단 건수와 오류 유형별 건수, 총 처리 시간, 설정 언어, 비교한 답변 수, 서버 버전, 모델 선택 방식, 모델별 호출 횟수와 번역 보정 횟수를 집계합니다.
+
+일반 채팅은 집계하지 않습니다. 이 통계에는 질문·답변·분석 결과의 원문, 첨부파일, IP 주소, 사용자 식별자를 저장하지 않습니다. 매일 집계표에서 30일이 지난 항목을 삭제합니다.
+
+<details>
+<summary>English · 日本語 · 简体中文 · Español · Português (Brasil) · Français · Deutsch</summary>
+
+### English · Answer comparison statistics
+
+To monitor service reliability, VENN aggregates answer comparison requests by hour in Cloudflare D1. The statistics cover successful and blocked requests, counts by error type, total processing time, the selected language, the number of answers compared, the server version, how the model was selected, calls per model and translation corrections.
+
+Regular chats are excluded. These statistics do not store the text of questions, answers or analyses, attachments, IP addresses or user identifiers. Each day, VENN deletes entries older than 30 days from the statistics table.
+
+### 日本語 · 回答比較の統計
+
+VENN はサービスの安定性を確認するため、回答の比較リクエストを Cloudflare D1 で 1 時間ごとに集計します。集計項目は成功件数、ブロック件数、エラーの種類別の件数、合計処理時間、設定言語、比較した回答数、サーバーのバージョン、モデルの選択方法、モデル別の呼び出し回数、翻訳の修正回数です。
+
+通常のチャットは集計対象外です。この統計には、質問・回答・分析結果の本文、添付ファイル、IP アドレス、ユーザー識別子を保存しません。毎日、30 日を過ぎたデータを集計表から削除します。
+
+### 简体中文 · 回答对比统计
+
+为监测服务的稳定性，VENN 在 Cloudflare D1 中按小时汇总回答对比请求。统计项目包括成功和被拦截的请求数、各类错误的次数、总处理时间、所选语言、参与对比的回答数量、服务器版本、模型选择方式、各模型的调用次数及翻译修正次数。
+
+普通聊天不计入统计。这些统计数据不包含问题、回答或分析结果的原文，也不包含附件、IP 地址或用户标识符。VENN 每天从统计表中删除超过 30 天的记录。
+
+### Español · Estadísticas de comparación de respuestas
+
+Para supervisar la estabilidad del servicio, VENN agrupa por hora las solicitudes de comparación de respuestas en Cloudflare D1. Las estadísticas incluyen el número de solicitudes completadas y bloqueadas, el recuento por tipo de error, el tiempo total de procesamiento, el idioma elegido, la cantidad de respuestas comparadas, la versión del servidor, cómo se eligió el modelo, las llamadas por modelo y el número de correcciones de traducción.
+
+Los chats habituales quedan fuera de estas estadísticas. En ellas no se guardan los textos de las preguntas, las respuestas ni los análisis, los archivos adjuntos, las direcciones IP ni los identificadores de usuario. Cada día, VENN elimina de la tabla de estadísticas los registros de más de 30 días.
+
+### Português (Brasil) · Estatísticas de comparação de respostas
+
+Para monitorar a estabilidade do serviço, o VENN agrupa por hora as solicitações de comparação de respostas no Cloudflare D1. As estatísticas incluem o número de solicitações concluídas e bloqueadas, a contagem por tipo de erro, o tempo total de processamento, o idioma escolhido, a quantidade de respostas comparadas, a versão do servidor, como o modelo foi escolhido, as chamadas por modelo e o número de correções de tradução.
+
+As conversas comuns ficam fora dessas estatísticas. Elas não armazenam o texto das perguntas, respostas ou análises, arquivos anexos, endereços IP nem identificadores de usuário. Todos os dias, o VENN exclui da tabela de estatísticas os registros com mais de 30 dias.
+
+### Français · Statistiques de comparaison des réponses
+
+Pour surveiller la stabilité du service, VENN regroupe par heure les demandes de comparaison de réponses dans Cloudflare D1. Les statistiques couvrent le nombre de demandes traitées avec succès ou bloquées, le nombre d’erreurs par type, le temps de traitement total, la langue choisie, le nombre de réponses comparées, la version du serveur, le mode de sélection du modèle, le nombre d’appels par modèle et le nombre de corrections de traduction.
+
+Les conversations ordinaires sont exclues de ces statistiques. Celles-ci ne contiennent ni le texte des questions, des réponses ou des analyses, ni les pièces jointes, les adresses IP ou les identifiants des utilisateurs. Chaque jour, VENN supprime de la table des statistiques les entrées de plus de 30 jours.
+
+### Deutsch · Statistiken zum Antwortvergleich
+
+Um die Stabilität des Dienstes zu prüfen, fasst VENN Anfragen zum Antwortvergleich in Cloudflare D1 stündlich zusammen. Erfasst werden die Anzahl erfolgreicher und blockierter Anfragen, die Anzahl der Fehler je Fehlertyp, die gesamte Verarbeitungszeit, die eingestellte Sprache, die Anzahl der verglichenen Antworten, die Serverversion, die Art der Modellauswahl, die Aufrufe je Modell und die Anzahl der Übersetzungskorrekturen.
+
+Gewöhnliche Chats fließen nicht in die Statistik ein. VENN speichert darin weder den Wortlaut von Fragen, Antworten oder Analysen noch Anhänge, IP-Adressen oder Benutzerkennungen. VENN löscht täglich alle Einträge aus der Statistiktabelle, die älter als 30 Tage sind.
+
+</details>
 
 ---
 
@@ -108,7 +161,7 @@ AI에게 질문하는 사람들이 여러 AI에 교차검증하는 과정에서 
 
 **위험을 줄이는 설계 원칙**
 1. **사용자 실행:** 사용자가 **답변 비교하기**를 누를 때만 현재 화면에 보이는 답변을 읽는다. 백그라운드 자동 수집은 하지 않는다.
-2. **확인한 사본만 전송:** 사용자가 미리보기에서 확인하고 **분석 시작**을 누른 질문과 선택한 답변의 사본만 공용 서버로 보낸다. 원본 대화·첨부파일·미전송 초안은 보내지 않으며, 서버는 저장하지 않고 Gemini 요청도 `store: false`로 보낸다.
+2. **확인한 사본만 전송:** 사용자가 미리보기에서 확인하고 **분석 시작**을 누른 질문과 선택한 답변의 사본만 공용 서버로 보낸다. 원본 대화·첨부파일·미전송 초안은 보내지 않으며, VENN 서버는 질문·답변과 분석 결과의 원문을 별도로 보관하지 않는다. Gemini 요청은 `store: false`로 보낸다.
 3. **공식 API로 분석:** 교차분석은 공식 API(Gemini API 무료 등급)로 처리한다.
 4. **사용자 고지:** 각 AI의 이용약관이 사용자 계정에 적용되며 계정 제재 가능성이 있음을 설치 시 안내한다.
 

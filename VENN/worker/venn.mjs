@@ -1,6 +1,6 @@
-// VENN 0.3.17  |  Sentence evidence v1  |  Cloudflare Workers (ES module)  |  Secret: GEMINI_API_KEY
+// VENN 0.3.18  |  Sentence evidence v1  |  D1: VENN_LOG_DB  |  Secret: GEMINI_API_KEY
 // All requests are handled as text. Never log prompts, responses or secrets.
-const VERSION = '0.3.17';
+const VERSION = '0.3.18';
 const models = ['gemini-3.5-flash-lite','gemini-3.1-flash-lite'];
 const quotaDay = new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles'});
 // Per Worker instance. Remember only model names and Pacific dates.
@@ -48,8 +48,67 @@ async function receive(req) {
     return JSON.parse(text+decoder.decode());
   } finally { reader.releaseLock(); }
 }
+// One row per hour, outcome, route, validated language and release.
+// Only these typed counters and fixed labels can cross the D1 boundary.
+const incrementHour = `INSERT INTO compare_hourly
+  (hour_utc,event_name,route,language,worker_version,requests,duration_ms_sum,
+   calls_35,calls_31,repair_calls,two_answers,three_answers)
+  VALUES (?,?,?,?,?,1,?,?,?,?,?,?)
+  ON CONFLICT(hour_utc,event_name,route,language,worker_version) DO UPDATE SET
+    requests=requests+1,
+    duration_ms_sum=duration_ms_sum+excluded.duration_ms_sum,
+    calls_35=calls_35+excluded.calls_35,
+    calls_31=calls_31+excluded.calls_31,
+    repair_calls=repair_calls+excluded.repair_calls,
+    two_answers=two_answers+excluded.two_answers,
+    three_answers=three_answers+excluded.three_answers`;
+const hourUTC = ms => new Date(ms).toISOString().slice(0,13)+':00:00Z';
+
+function outcome(code,stats) {
+  switch (code) {
+    case 'INVALID': case 'LONG': case 'FEW': return 'request_rejected';
+    case 'PRIVACY': return stats.answers ? 'invalid_result' : 'request_rejected';
+    case 'RATE': return 'rate_limited';
+    case 'QUOTA': return stats.daily ? 'daily_quota' : 'api_throttled';
+    case 'NETWORK': return 'api_unavailable';
+    case 'UNAVAILABLE': return stats.invalidRepair ? 'invalid_result' : 'api_unavailable';
+    case 'TIMEOUT': return 'compare_timeout';
+    case 'FORMAT': return 'invalid_result';
+    case 'NO_KEY': case 'KEY': case 'CONFIG': return 'config_error';
+    default: return 'internal_error';
+  }
+}
+
+async function recordHour(db,stats,event,finished) {
+  const route = stats.backup ? (stats.manual ? 'manual' : 'auto') : stats.primary ? 'primary' : 'none';
+  const result = await db.prepare(incrementHour).bind(
+    hourUTC(finished),event,route,stats.language,VERSION,Math.max(0,finished-stats.start),
+    stats.primary,stats.backup,stats.repairs,Number(stats.answers===2),Number(stats.answers===3)
+  ).run();
+  if (!result.success) throw new Error('D1_WRITE_FAILED');
+}
+
+// Logging never changes a response. Never print a database error, headers or payload.
+function enqueueHour(ctx,env,stats,event) {
+  if (!ctx?.waitUntil) return;
+  const failed = () => console.error('D1_WRITE_FAILED');
+  try {
+    ctx.waitUntil(recordHour(env.VENN_LOG_DB,stats,event,Date.now()).catch(failed));
+  } catch { failed(); }
+}
+
 export default {
-  async fetch(req,env) {
+  // Only the daily midnight UTC trigger is for retention. Keep each complete hour for 30 days.
+  async scheduled(controller,env) {
+    if (controller.cron!=='0 0 * * *') return;
+    try {
+      const cutoff=hourUTC(controller.scheduledTime-30*86400000);
+      const result=await env.VENN_LOG_DB.prepare('DELETE FROM compare_hourly WHERE hour_utc < ?').bind(cutoff).run();
+      if (!result.success) throw new Error();
+    } catch { throw new Error('D1_CLEANUP_FAILED'); }
+  },
+  async fetch(req,env,ctx) {
+    const start=Date.now();
     const headers = new Headers({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Vary':'Origin'});
     const reply = (status,obj)=>Response.json(obj,{status,headers});
     const deny = ()=>reply(403,{error:'DENIED'});
@@ -69,10 +128,16 @@ export default {
       headers.set('Access-Control-Max-Age','300');
       return new Response(null,{status:204,headers});
     }
-    let alternate=false;
+    const stats={start,language:'na',answers:0,manual:false,primary:0,backup:0,repairs:0};
+    let alternate=false, event='internal_error';
     try {
       if(!key) fail('NO_KEY');
-      const wire=await receive(req);
+      let wire;
+      try { wire=await receive(req); }
+      catch (e) {
+        if (e instanceof SyntaxError || e instanceof TypeError) fail('INVALID');
+        throw e;
+      }
       if(!wire || typeof wire!=='object' || Array.isArray(wire) || !Object.hasOwn(wire,'live')) fail('INVALID');
       // Earlier versions omit the language. Select a fixed instruction only.
       const language = Object.hasOwn(wire,'language') ? wire.language : 'ko';
@@ -85,6 +150,9 @@ export default {
       }
       if(!await admit(req)) fail('RATE');
       const data=prepare(wire);
+      stats.language=language;
+      stats.answers=Object.keys(data.answers).length;
+      stats.manual=alternate;
       // Legacy extensions keep the original API contract, including upstream.
       const wantsRefs = req.headers.get('Accept')?.includes('application/vnd.venn.evidence.v1+json');
       const evidence = wantsRefs && Object.keys(data.answers).every(k=>data.answers[k]===wire.live.answers[k])
@@ -97,22 +165,29 @@ export default {
         if (exhausted.get(model) === day) continue;
         if (signal.aborted) fail('TIMEOUT');
         try {
-          const options={model,apiKey:key,signal,language,evidence};
+          const options={model,apiKey:key,signal,language,evidence,stats};
           // A daily limit during translation only retries the translation.
           report ??= await analyze(data,options);
           const result = await localizeReport(report,Object.keys(data.answers),options);
-          if (!evidence) return reply(200,{result,model});
-          return reply(200,{result,model,evidence:validateEvidence(result,evidence.rows,evidence.catalog)});
+          const response = evidence
+            ? reply(200,{result,model,evidence:validateEvidence(result,evidence.rows,evidence.catalog)})
+            : reply(200,{result,model});
+          event='compare_success';
+          return response;
         } catch (e) {
           if (e.message !== 'DAILY_QUOTA') throw e;
           exhausted.set(model,day);
         }
       }
+      stats.daily=true;
       fail('QUOTA');
     }catch(e){
+      event=outcome(e?.message,stats);
       const error=Object.hasOwn(codes,e?.message)?e.message:'INVALID';
       if (error==='CONFIG' && e.cause?.hints) return reply(502,{error,canSwitch:false,diagnostic:e.cause});
       return reply(codes[error],{error,canSwitch:error==='UNAVAILABLE'&&!alternate});
+    }finally{
+      enqueueHour(ctx,env,stats,event);
     }
   }
 };
@@ -595,18 +670,21 @@ async function localizeReport(report,labels,options) {
     input:JSON.stringify(input)+'\n\n'+rule,
     generation_config:{max_output_tokens:3200},
     response_format:{type:'text',mime_type:'application/json',schema:format}
-  },options);
+  },options,true);
   validate(translated,format);
   for (const [original,{id,targets}] of fields) {
     const value=reportUnits(translated[id],language);
-    if (hangul.test(value) || protectedValues(original)!==protectedValues(value)) fail('UNAVAILABLE');
+    if (hangul.test(value) || protectedValues(original)!==protectedValues(value)) {
+      options.stats.invalidRepair=true;
+      fail('UNAVAILABLE');
+    }
     for (const [obj,key] of targets) obj[key]=value;
   }
   return checked(report,labels,language,options.evidence);
 }
 
 const error = code => { throw Error(code); };
-async function analyze(data, {model,apiKey,signal,language,evidence}) {
+async function analyze(data, {model,apiKey,signal,language,evidence,stats}) {
   if (!apiKey) error('NO_KEY');
   const labels = Object.keys(data.answers);
   const [instruction,excerptNote] = reportInstructions.get(language);
@@ -620,7 +698,7 @@ async function analyze(data, {model,apiKey,signal,language,evidence}) {
     generation_config:{max_output_tokens:evidence ? 3400 : 2400},
     response_format:{type:'text', mime_type:'application/json', schema:format}
   };
-  const report=await generate(body,{apiKey,signal});
+  const report=await generate(body,{apiKey,signal,stats});
   if (language!=='ko' && report && Object.hasOwn(report,'output_language')) {
     if (report.output_language!==outputGuides[language][0]) error('FORMAT');
     delete report.output_language;
@@ -628,13 +706,17 @@ async function analyze(data, {model,apiKey,signal,language,evidence}) {
   if (evidence) separateRefs(report,evidence);
   return checked(report,labels,language,evidence);
 }
-async function generate(body,{apiKey,signal}) {
+async function generate(body,{apiKey,signal,stats},repair=false) {
   let response, envelope;
   try {
     // Analysis, translation and any daily-quota fallback share one deadline.
+    const payload=JSON.stringify(body);
+    if (body.model===models[0]) stats.primary++;
+    else stats.backup++;
+    if (repair) stats.repairs++;
     response = await fetch(endpoint,{method:'POST', redirect:'manual', signal, cache:'no-store',
       headers:{'Content-Type':'application/json','Api-Revision':'2026-05-20','x-goog-api-key':apiKey},
-      body:JSON.stringify(body)});
+      body:payload});
     if (response.ok) envelope = await response.json();
     else if ([400,404,429].includes(response.status)) envelope = await response.json().catch(()=>null);
     else await response.body?.cancel();
