@@ -10,6 +10,45 @@
     ['상세 주소', /[가-힣\d·.]{1,30}(?:대로|로|길)\s*\d{1,5}(?:-\d+)?(?:번길\s*\d+)?(?![\d%°℃원도배명개회가지분시간년월일])|[가-힣]{1,15}(?:동|리|가)\s*(?:산\s*)?\d+(?:-\d+|번지)|\d+동\s*\d+호|(?:주소|address)\s*[:=]\s*\S{2,}|\b\d{1,5}\s+[\w. ]{2,40}\s(?:street|st|road|rd|ave|avenue|blvd)\b/i],
     ['인증 정보', /(?:api[ _-]?key|api\s*키|인증\s*토큰|(?:access|auth|refresh|id)[ _-]?token|token|authorization|password|비밀번호)\s*["']?\s*[:=은는]?\s*["']?[A-Za-z\d._~+/=-]{6,}|(?:bearer|basic)\s+\S{6,}|AIza[\w-]{20,}|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|ya29\.|AQ\.)[\w.-]{10,}|eyJ[\w-]+\.[\w-]+\.[\w-]+|-----BEGIN [A-Z ]*PRIVATE KEY-----/i]
   ];
+  // Keep this block identical in extension/compare/privacy.js and worker/venn.mjs.
+  // The rules above are broad on purpose. Drop a match only when the surrounding
+  // words show an ordinary quantity, date list or phrase; otherwise keep it.
+  const josa = '(?:이|을|를|은|는|의|에|로|도|만|간|이상|이하|이내|쯤|마다|씩|부터|까지|짜리|입니다|이며|이고|이에요|예요)?(?![가-힣])';
+  const unitWord = '(?:(?:만|천|억|조)\\s*(?:원|명|개|건|회|자)?|개월|개년|개|달|주|일|년|월|시간|분|초|급|강|단계|과목|문제|문항|점|명|번|회독|회|배|장|권|가지|차|세|살|원|퍼센트|프로|kg|km|cm|mm|gb|mb|tb|kcal|ml)';
+  const quantity = new RegExp('^(?:[.,]\\d+)*\\s*(?:[~∼〜-]\\s*\\d+(?:[.,]\\d+)*\\s*)?(?:%|(?:'+unitWord+'|(?<=\\d)(?:자|위|시))(?:\\s*정도)?'+josa+')','i');
+  const adverb = /(?:[가-힣]으로|^(?:주로|바로|서로|새로|별도로|따로|실제로|대체로|그대로|이대로|절대로|제대로|최대로|최소로|순서대로|차례대로|차례로|예정대로|무료로|유료로|추가로|스스로|참고로|반대로|의외로|때로))$/;
+  const region = /[가-힣](?:시|도|군|구|읍|면)\s+$/;
+  const dateList = /^(?:(?:19|20)\d{2}(?:[ -](?:0?[1-9]|1[0-2])[ -](?:0?[1-9]|[12]\d|3[01]))?(?:[ -]|$))+$/;
+  function ordinary(label, text, match) {
+    const value = match[0], end = match.index+value.length;
+    if (label==='카드 번호') return dateList.test(value);
+    if (label==='인증 정보') {
+      // Korean labels, separators and quotes keep the strict rule.
+      const phrase = value.match(/^(?:(bearer|basic)\s+|(?:api[ _-]?key|(?:access|auth|refresh|id)[ _-]?token|token|authorization|password)\s*)([^\s:="'은는].*)$/i);
+      if (!phrase || /[:=]\s*$/.test(text.slice(Math.max(0,match.index-3),match.index))) return false;
+      const secret = phrase[2];
+      return !(/\d|[a-z][A-Z]|[=+/~]/.test(secret) || secret.length>=20 ||
+        (/^bearer$/i.test(phrase[1] || '') && /[-_.]/.test(secret)));
+    }
+    if (label!=='상세 주소') return false;
+    if (/^\d+동\s*\d+호$/.test(value)) return /^(?:기|선|점|차)(?![가-힣])/.test(text.slice(end,end+2));
+    if (/^\d{1,5}\s+(?:minutes?|mins?|hours?|days?|weeks?|months?|years?|miles?|km|meters?|people|percent|steps?)\b/i.test(value)) return true;
+    const word = value.match(/^([가-힣\d·.]*(?:대로|로|길|동|리|가))\s*\d+/);
+    if (!word || /번길|번지/.test(value)) return false;
+    const after = match.index+word[0].length, tail = text.slice(after,after+40);
+    if (/(?:동|리)$/.test(word[1]) && /^-\d+\s*번/.test(tail)) return false;
+    if (/적으로$/.test(word[1]) || quantity.test(tail)) return true;
+    return adverb.test(word[1]) && !region.test(text.slice(Math.max(0,match.index-20),match.index));
+  }
+  function findPrivate(label, pattern, text) {
+    const found = [], scan = new RegExp(pattern.source,pattern.flags.replace('g','')+'g');
+    for (let match; (match = scan.exec(text));) {
+      if (!ordinary(label,text,match)) found.push(match);
+      // A dropped phrase can overlap a real secret that follows it.
+      else if (label!=='상세 주소') scan.lastIndex = match.index+1;
+    }
+    return found;
+  }
   function normalized(raw) {
     return raw.normalize('NFKC').replace(/[\u200B-\u200F\uFEFF]/g, '').replace(/[‐–—]/g,'-');
   }
@@ -25,7 +64,7 @@
         // Cheap prerequisites on the normalized text avoid costly scans of long answers.
         if (label==='이메일' && !text.includes('@')) continue;
         if (label==='상세 주소' && !/\d|주소|address/i.test(text)) continue;
-        if (pattern.test(text)) return label;
+        if (findPrivate(label,pattern,text).length) return label;
       }
     }
     return null;
@@ -39,7 +78,7 @@
     for (const [label,pattern] of [...checks,['상세 주소',addressField]]) {
       if (label==='이메일' && !text.includes('@')) continue;
       if (label==='상세 주소' && !/\d|주소|address/i.test(text)) continue;
-      for (const match of text.matchAll(new RegExp(pattern.source,pattern.flags+'g'))) {
+      for (const match of findPrivate(label,pattern,text)) {
         let start=match.index, end=start+match[0].length;
         if (label==='계좌번호') {
           // The label can precede or follow a number. Cover every digit group.

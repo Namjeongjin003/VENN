@@ -87,6 +87,8 @@
     for (const node of document.querySelectorAll(geminiField)) {
       if (!enabled(node) || node.closest('nav,aside,[role=search],[role=navigation],[aria-hidden=true],[hidden],[inert]')) continue;
       if (node.parentElement?.isContentEditable || node.getAttribute('role') === 'searchbox') continue;
+      // Quill keeps an off-screen paste buffer beside the real editor.
+      if (node.matches('.ql-clipboard')) continue;
       const label = fieldLabel(node) + ' ' + fieldLabel(node.parentElement);
       if (/검색|search|rename|제목 수정|채팅 이름/i.test(label)) continue;
       if (/gemini\s*에게\s*물어|ask\s+gemini|message\s+gemini|prompt for gemini/i.test(label)) return node;
@@ -113,10 +115,30 @@
     }
     return input.parentElement;
   }
+  // Prefer Claude's named composer. Message edits, artifacts and dialogs can
+  // hold editors of the same kind, so never settle for the first one on the page.
+  function claudeEditor() {
+    const named = find('[data-testid=chat-input][contenteditable=true]');
+    if (named) return named;
+    const outside = 'nav,aside,article,dialog,[role=dialog],[role=search],[role=navigation],[hidden],[inert],[aria-hidden=true],'+
+      '[data-testid="user-message"],[data-testid="user-message-container"],[data-testid="assistant-message"],[data-message-author-role],'+
+      '.font-user-message,.font-claude-response';
+    const box = 'form,fieldset,[data-testid^="chat-input"]';
+    const choices = [];
+    for (const node of document.querySelectorAll('[contenteditable]:not([contenteditable="false"]),textarea')) {
+      if (!enabled(node) || node.parentElement?.isContentEditable || node.closest(outside)) continue;
+      const label = fieldLabel(node)+' '+(node.querySelector('[data-placeholder]')?.getAttribute('data-placeholder') || '');
+      if (/검색|search|rename|이름 변경|제목/i.test(label)) continue;
+      const score = (node.matches('.ProseMirror') ? 1 : 0) + (node.closest(box) ? 2 : 0) + (/claude/i.test(label) ? 2 : 0);
+      if (score) choices.push([score,node]);
+    }
+    choices.sort((a,b) => b[0]-a[0]);
+    return choices.length && choices[0][0] !== choices[1]?.[0] ? choices[0][1] : null;
+  }
   function editor() {
     const input = gpt ? window.PanelizeChatgptComposer.findEditor()
       : gemini ? geminiEditor()
-      : find('[data-testid=chat-input][contenteditable=true], .ProseMirror[contenteditable=true]');
+      : claudeEditor();
     return input && enabled(input) && (input.isContentEditable || input.tagName === 'TEXTAREA' || (gemini && input.tagName === 'INPUT')) ? input : null;
   }
   function composer(input) {
@@ -147,7 +169,7 @@
         const button = [...scope.querySelectorAll(selector)].find(enabled);
         if (button) return button;
       }
-      if (gemini) {
+      if (gemini || claude) {
         const matches = [...scope.querySelectorAll('button, [role=button]')].filter(node => {
           if (!enabled(node)) return false;
           const label = (node.getAttribute('aria-label') || node.title || node.getAttribute('data-tooltip') || '').trim();
@@ -155,6 +177,13 @@
         });
         if (matches.length === 1) return matches[0];
       }
+    }
+    if (gpt) {
+      // The current composer names its main button without a test id. The same
+      // slot can hold voice or stop, neither of which may ever be clicked here.
+      const primary = [...root.querySelectorAll('button[data-composer-primary-action]:not([data-composer-voice-start])')]
+        .filter(node => enabled(node) && !/voice|audio|음성|stop|중지|중단|停止|detener|parar|arrêter|stopp|beenden/i.test(fieldLabel(node)));
+      if (primary.length === 1) return primary[0];
     }
     if (gpt && root.tagName === 'FORM') {
       const submit = find('button[type=submit]', root);
