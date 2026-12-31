@@ -7,4 +7,4 @@ SELECT
   COALESCE(SUM(repair_calls), 0) AS translation_attempts,
   MAX(hour_utc) AS latest_hour_utc
 FROM compare_hourly
-WHERE worker_version = '0.3.18';
+WHERE worker_version = '0.3.19';

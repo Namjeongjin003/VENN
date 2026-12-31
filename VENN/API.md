@@ -1,6 +1,6 @@
 # VENN API
 
-VENN 공용 서버의 API 문서입니다. 서버 버전 0.3.18 기준이며, 코드는 [worker/venn.mjs](worker/venn.mjs)에 있습니다.
+VENN 공용 서버의 API 문서입니다. 서버 버전 0.3.19 기준이며, 코드는 [worker/venn.mjs](worker/venn.mjs)에 있습니다.
 
 - **기본 주소:** `https://venn-api.namjeongjin003.workers.dev`
 - **형식:** 요청과 응답 모두 JSON (UTF-8)
@@ -23,7 +23,7 @@ curl https://venn-api.namjeongjin003.workers.dev/
 응답 `200`:
 
 ```json
-{"service":"VENN","version":"0.3.18","keyConfigured":true}
+{"service":"VENN","version":"0.3.19","keyConfigured":true}
 ```
 
 `keyConfigured`는 서버에 Gemini 키가 설정되어 있는지만 알려 줍니다. 키 값은 보여 주지 않습니다.
